@@ -5,6 +5,7 @@ Vulkan Solar System / Terrain Forest / Volumetric Clouds / Whale Girl - Windows 
 - 太阳系模拟（开普勒轨道、行星自转、土星环、解析软阴影）
 - 程序化地形森林（高度场、树木、岩石、海水、程序化天空）
 - 基于 Walt Disney Animation Studios（WDAS）真实体积云数据集的 PBR 体积云（250×170×307 三维密度纹理；Beer-Lambert 消光、双叶 HG 相位、太阳步进阴影、多重散射近似、深蓝天空背景）
+- RDR2 风格程序化体积云 + 运行时双层天气模拟 + 物理天空（SIGGRAPH 2019 / EGSR 2020）：CPU 双层 2D 天气模拟（`WeatherSimulation`，128×128 周期网格 10 Hz：气压梯度风 + 摩擦入流 + 平流/扩散 + 辐合上升 + 凝结/蒸发/降水 + 低压反馈 + 高层水汽抬升/风切变，局部水汽源生成稀疏局部云团与大片晴空间隙），输出动态 RGBA8 天气图（覆盖/云型/湿度/风切变，双纹理 ping-pong + GPU mip 链，scene-set binding 4）；4 种云型预设（局部积云 / 层云-层积云 / 浓积云 / 积雨云，云壳 1.2–5.2 / 0.8–3.0 / 1.1–6.8 / 1.0–9.2 km）+ 高度梯度 + 128³ Perlin-Worley 形状 / 64³ Worley 细节 3D 噪声 + 风切变倾斜/湿度增厚；物理天空按 Hillaire EGSR 2020 实现：Rayleigh/Mie/臭氧介质、256×64 透射率 LUT、32×32 多次散射 LUT（Ψms）、每帧 192×108 Sky-View LUT，太阳圆盘逐像素按透射率合成、云层按高度采样太阳透射率（日落红化）与物理天空/地面环境光；**物理 LUT 空气透视**（地面 = Sky-View 入射散射 + 透射率 × 局部地面；云层按首个云命中深度用透射率 LUT 衰减 + Sky-View 前缀散射/云遮蔽补偿，向下射线回退 8 步介质积分）；解析盒式滤波抗锯齿棋盘地面 + 云影；全分辨率低空 / 高空半分辨率 RGBA16F + 全分辨率地面感知 Catmull-Rom 双三次合成按海拔自动切换；IGN 抖动与距离自适应步进（入云回退 + 粗 LOD 自阴影）；第一人称飞行 + 1–5 海拔预设 + 4 时间/天气预设；中画质约 82–156 FPS（高空半分辨率约 103 FPS）
 - 鲸鱼女孩（大肥鱼 v2）PBR 渲染演示：151,217 三角形蒙皮模型、63 根骨骼、CPU 线性混合蒙皮 + 动作/待机、可选骨架叠加显示、Cook-Torrance GGX PBR（反照率/法线/粗糙度/金属度贴图）；角色站在 240 m 棋盘平面上，使用普通平行光太阳 + 半球环境光 + 渐变天空，柔和接触阴影（不做体积渲染）
 - 场景模板与独立 exe 示例
 
@@ -20,6 +21,7 @@ MSAA 和热重载。本目录是便携式发布包，解压后即可运行。
 - start-scene_template.cmd   场景模板（旋转地球方块）
 - start-terrain_forest.cmd   地形森林
 - start-volumetric_clouds.cmd PBR 体积云
+- start-rdr2_clouds.cmd      RDR2 风格程序化体积云 + 物理大气（SIGGRAPH 2019 / EGSR 2020）
 - start-whale_girl.cmd       鲸鱼女孩 PBR 渲染演示（棋盘地面 + 动画骨架）
 - start-standalone.cmd       独立 exe 示例（StandaloneDemo.exe）
 
@@ -29,6 +31,7 @@ MSAA 和热重载。本目录是便携式发布包，解压后即可运行。
   VulkanFramework.exe --project scene_template
   VulkanFramework.exe --project terrain_forest
   VulkanFramework.exe --project volumetric_clouds
+  VulkanFramework.exe --project rdr2_clouds
   VulkanFramework.exe --project whale_girl
   StandaloneDemo.exe
 
@@ -86,6 +89,25 @@ Space            自动环绕开 / 关
 R                重置相机、预设与画质
 F5 / F6          重编译 shader / 重载场景 DLL
 
+RDR2 风格体积云 + 物理天空操作
+-------------------------------
+鼠标左键拖拽     转动视角
+1 - 5            海拔预设：地面 40 m / 云底 1120 m / 云中 3100 m / 云顶 5500 m / 高空 9200 m
+Q / E            连续降低 / 抬高海拔
+W / A / S / D    水平飞行移动
+Shift            加速移动 / 升降
+滚轮             调整视野（35° - 85°）
+C                循环云型预设：局部积云 / 层云-层积云 / 浓积云 / 积雨云（重置对应天气模拟）
+T                循环时间/天气预设：晴日 / 正午 / 黄昏 / 暴雨（暴雨自动切到积雨云）
+上下方向键        调整太阳仰角
+左右方向键        调整太阳方位角
+[ / ]            降低 / 提高曝光
+- / =            降低 / 提高全局云量倍率
+V                循环画质（低 40×8 / 中 56×12 / 高 80×16；低空全分辨率，高空自动半分辨率 + 双三次合成）
+O                自动巡航开 / 关
+R                重置相机、海拔、视角、时间预设、云型、云量与画质
+F5 / F6          重编译 shader / 重载场景 DLL
+
 鲸鱼女孩操作
 ------------
 鼠标左键拖拽     环绕角色
@@ -114,11 +136,13 @@ solar_system.dll           太阳系热重载项目
 scene_template.dll         场景模板热重载项目
 terrain_forest.dll         地形森林热重载项目
 volumetric_clouds.dll      体积云热重载项目
+rdr2_clouds.dll            RDR2 风格程序化体积云热重载项目
 whale_girl.dll             鲸鱼女孩 PBR 棋盘舞台热重载项目
 StandaloneDemo.exe         独立可执行项目（内置场景，无 DLL）
-shaders/                   GLSL 源码（cloud.frag 为 WDAS 体积云步进渲染，scene.frag 含 GGX PBR）
+shaders/                   GLSL 源码（cloud.frag 为 WDAS 体积云，rdr2_clouds.frag 为 RDR2 风格云 + 物理大气，sky_view_lut.frag 为动态 Sky-View LUT，atmosphere_common.glsl 为共享大气模型，scene.frag 含 GGX PBR）
 assets/textures/           行星纹理、草地纹理、程序化天空
 assets/disney_cloud/       WDAS 云密度三维纹理（wdas_cloud_eighth_density.r8v）与版权说明
+assets/rdr2_clouds/        程序化云与大气资源：shape_noise.v4d (128³ RGBA)、detail_noise.v4d (64³ RGBA)、atmosphere_lut.h2d (512×64 RGBA16F 透射率/多次散射 LUT)；weather.png / weather_preview.jpg 为静态参考基线（运行时不加载，天气图由 WeatherSimulation 动态生成并上传为 128×128 RGBA8 动态纹理）
 assets/whale_girl/         鲸鱼女孩模型（fish2.model）、PBR 贴图对、棋盘/天空/阴影程序化资源与版权说明
 glslc.exe                  runtime shader 编译器
 vulkan-1.dll               Vulkan loader
@@ -129,6 +153,7 @@ start*.cmd                 启动脚本
 screenshot.png             太阳系截图
 terrain_forest.png         地形森林截图
 volumetric_clouds.png      体积云截图
+rdr2_clouds.png            RDR2 风格程序化体积云 + 物理大气截图
 whale_girl.png             鲸鱼女孩 PBR 棋盘舞台截图
 BUILD_INFO.txt             构建信息
 THIRD_PARTY_NOTICES.txt    第三方许可证说明
@@ -175,6 +200,16 @@ Visual Studio），普通玩家无需使用。请保留所有项目 DLL。
   详见 assets/disney_cloud/ATTRIBUTION.md 与 assets/textures/ATTRIBUTION.md。
   云体密度数据及其改编版本（wdas_cloud_eighth_density.r8v）按 CC BY-SA 3.0 分发；
   天空背景、辐射传输着色器与交互代码为本项目原创实现。
+- RDR2 风格体积云与物理大气资源（assets/rdr2_clouds/）：运行时 2D 天气图由
+  projects/rdr2_clouds/src/WeatherSimulation.{h,cpp} 在 CPU 上双层模拟生成（原创，
+  CC0），不加载任何静态天气贴图或游戏素材；shape_noise.v4d / detail_noise.v4d 及
+  静态参考 weather.png 由 tools/generate_rdr2_cloud_assets.py 程序化生成（CC0），
+  atmosphere_lut.h2d 由 tools/generate_atmosphere_luts.py 按 Hillaire EGSR 2020
+  “A Scalable and Production Ready Sky and Atmosphere Rendering Technique” 论文公开的
+  Earth 大气参数生成透射率 / 多次散射 LUT（CC0），均不含任何游戏素材或第三方数据；
+  云层实现思路参考 SIGGRAPH 2019 演讲 “Creating the Atmospheric World of Red Dead
+  Redemption 2: A Complete and Integrated Solution”（Fabian Bauer, Rockstar Games）。
+  与 Rockstar Games / Take-Two Interactive / Epic Games 无关。
 - 鲸鱼女孩模型与贴图：DeepSeek-whale-girl-3D（作者 azwosile）的“大肥鱼第二版”
   https://github.com/azwosile/DeepSeek-whale-girl-3D
   模型、贴图、Blender 工程与角色图像采用 CC BY-NC-SA 4.0（仅限非商用，相同方式共享）
@@ -190,10 +225,14 @@ Visual Studio），普通玩家无需使用。请保留所有项目 DLL。
 - 双击后立即退出：在 cmd.exe 中运行对应的 start-*.cmd，查看错误信息。
 - 提示 Vulkan 设备初始化失败：更新显卡驱动，确认显卡支持 Vulkan 1.3。
 - 项目 DLL 缺失：确认 solar_system.dll / scene_template.dll /
-  terrain_forest.dll / volumetric_clouds.dll / whale_girl.dll 与 exe 同目录。
+  terrain_forest.dll / volumetric_clouds.dll / rdr2_clouds.dll / whale_girl.dll 与 exe 同目录。
 - 编译器报错：检查 shaders/ 是否完整，或先用 F5 重建。
 - 如果杀毒软件拦截 glslc.exe，请将整个目录加入信任。
 
 纹理通过 Windows Imaging Component (WIC) 解码，无需 stb_image。
 体积云 R8 体积文件（V3D1 头 + 250×170×307 密度）由引擎校验后上传为带 mip 链的
 3D 纹理；主光线采样 mip 0，太阳阴影步进采样预过滤 LOD 1.5。
+rdr2_clouds 的 atmosphere_lut.h2d 使用 H2D1 原始 RGBA16F 2D 纹理格式（线性 clamp 采样），
+sky_view_lut.frag 每帧更新 192×108 RGBA16F Sky-View LUT。天气图使用 ABI v5 动态 RGBA8
+2D 纹理（两张 128×128 ping-pong，repeat 采样 + GPU mip 链）；rdr2_clouds.frag 以
+Sky-View LUT / 透射率 LUT 完成物理空气透视（地面与云层）。

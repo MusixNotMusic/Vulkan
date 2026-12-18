@@ -20,6 +20,11 @@ public:
     uint32_t loadFromFile(const std::filesystem::path& path, uint32_t flags);
     uint32_t createFromPixels(const std::string& cacheKey, const uint8_t* rgbaPixels, uint32_t width, uint32_t height,
                               bool srgb, bool clamp);
+    // Dynamically updatable RGBA8 2D texture (repeat sampler, single mip).
+    // createDynamicTexture2D returns a stable texture id; updateDynamicTexture2D
+    // queues a full-surface upload for the next frame command buffer.
+    uint32_t createDynamicTexture2D(uint32_t width, uint32_t height);
+    void queueDynamicTextureUpdate(uint32_t textureId, const uint8_t* rgbaPixels);
 
     // Evicts a cached texture and defers GPU destruction until in-flight
     // frames referencing it have completed (collected in collectReleased()).
@@ -51,8 +56,10 @@ private:
         VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
         uint32_t width = 0;
         uint32_t height = 0;
+        uint32_t mipLevels = 1;
         bool srgb = false;
         bool alive = true;
+        VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     };
 
     struct RetiredTexture {
@@ -75,13 +82,22 @@ private:
         uint32_t remainingFrames = 0;
     };
 
+    struct PendingDynamicUpdate {
+        uint32_t textureId = 0;
+        VkBuffer stagingBuffer = VK_NULL_HANDLE;
+        VkDeviceMemory stagingMemory = VK_NULL_HANDLE;
+        uint32_t width = 0;
+        uint32_t height = 0;
+    };
+
     bool hasTextureSlot() const;
     uint32_t storeTexture(const std::string& cacheKey, Texture texture);
     uint32_t loadVolumeFromFile(const std::filesystem::path& absolutePath, const std::string& cacheKey, uint32_t flags);
+    uint32_t loadRgba16fFromFile(const std::filesystem::path& absolutePath, const std::string& cacheKey, uint32_t flags);
     uint32_t createTexture(const std::string& cacheKey, const uint8_t* rgbaPixels, uint32_t width, uint32_t height,
                            bool srgb, bool clamp, bool deferUpload = false);
-    uint32_t createVolumeTexture(const std::string& cacheKey, const uint8_t* r8Data, uint32_t width, uint32_t height,
-                                 uint32_t depth, bool clamp);
+    uint32_t createVolumeTexture(const std::string& cacheKey, const uint8_t* voxelData, uint32_t width, uint32_t height,
+                                 uint32_t depth, bool clamp, uint32_t channels = 1);
     void destroyTexture(Texture& texture);
     void recordTextureUpload(VkCommandBuffer commandBuffer, const Texture& texture, VkBuffer stagingBuffer,
                              uint32_t width, uint32_t height, uint32_t mipLevels);
@@ -98,6 +114,7 @@ private:
     std::vector<uint32_t> freeSlots_;
     std::vector<RetiredTexture> retired_;
     std::vector<PendingUpload> pendingUploads_;
+    std::vector<PendingDynamicUpdate> pendingDynamicUpdates_;
     std::vector<RetiredStaging> retiredStaging_;
     std::unordered_map<std::string, uint32_t> cache_;
 };

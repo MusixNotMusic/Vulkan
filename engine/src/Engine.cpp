@@ -150,6 +150,8 @@ bool Engine::init(const EngineOptions& options) {
     engineApi_.getAssetDirectory = &Engine::apiGetAssetDirectory;
     engineApi_.loadTexture = &Engine::apiLoadTexture;
     engineApi_.attachAuxTexture = &Engine::apiAttachAuxTexture;
+    engineApi_.createDynamicTexture2D = &Engine::apiCreateDynamicTexture2D;
+    engineApi_.updateDynamicTexture2D = &Engine::apiUpdateDynamicTexture2D;
 
     appTitle_ = projectDisplayName_;
 
@@ -507,6 +509,23 @@ uint32_t Engine::apiAttachAuxTexture(void* user, uint32_t baseTextureId, uint32_
         return 0;
     }
     return engine->renderer_.attachAuxTexture(baseTextureId, auxTextureId);
+}
+
+uint32_t Engine::apiCreateDynamicTexture2D(void* user, uint32_t width, uint32_t height,
+                                             const void* initialRgbaPixels) {
+    auto* engine = static_cast<Engine*>(user);
+    if (engine == nullptr) {
+        return 0;
+    }
+    return engine->renderer_.createDynamicTexture2D(width, height, initialRgbaPixels);
+}
+
+void Engine::apiUpdateDynamicTexture2D(void* user, uint32_t textureId, const void* rgbaPixels) {
+    auto* engine = static_cast<Engine*>(user);
+    if (engine == nullptr) {
+        return;
+    }
+    engine->renderer_.updateDynamicTexture2D(textureId, rgbaPixels);
 }
 
 void Engine::cleanupHotModules() {

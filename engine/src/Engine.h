@@ -49,6 +49,9 @@ private:
     static const char* apiGetAssetDirectory(void* user);
     static uint32_t apiLoadTexture(void* user, const char* relativePath, uint32_t flags);
     static uint32_t apiAttachAuxTexture(void* user, uint32_t baseTextureId, uint32_t auxTextureId);
+    static uint32_t apiCreateDynamicTexture2D(void* user, uint32_t width, uint32_t height,
+                                               const void* initialRgbaPixels);
+    static void apiUpdateDynamicTexture2D(void* user, uint32_t textureId, const void* rgbaPixels);
 
     EngineOptions options_;
 

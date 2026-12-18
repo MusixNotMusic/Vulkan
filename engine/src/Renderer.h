@@ -59,6 +59,8 @@ public:
     bool reloadPipelines(std::string& error);
     uint32_t loadTexture(const std::filesystem::path& path, uint32_t flags);
     uint32_t attachAuxTexture(uint32_t baseTextureId, uint32_t auxTextureId);
+    uint32_t createDynamicTexture2D(uint32_t width, uint32_t height, const void* initialRgbaPixels);
+    void updateDynamicTexture2D(uint32_t textureId, const void* rgbaPixels);
     // Captures the next presented frame into a 32-bit TGA after submission.
     void requestScreenshot(const std::string& path);
 
@@ -116,7 +118,16 @@ private:
     bool createPipelines(std::string& error);
     void destroyPipelines();
     VkPipeline buildPipeline(const char* vertexShader, const char* fragmentShader, bool textInput, bool sky,
-                             bool depthTest, bool depthWrite, bool blend, bool additive, std::string& error);
+                             bool depthTest, bool depthWrite, bool blend, bool additive, std::string& error,
+                             VkFormat targetFormat = VK_FORMAT_UNDEFINED,
+                             VkSampleCountFlagBits targetSamples = VK_SAMPLE_COUNT_1_BIT,
+                             bool targetHasDepth = true);
+    bool createHalfCloudTarget();
+    void destroyHalfCloudTarget();
+    bool createSkyViewLutTarget();
+    void destroySkyViewLutTarget();
+    void updateCompositeDescriptor();
+    void bindSceneLuts(FrameData& frame, uint32_t atmosphereLutTextureId, uint32_t weatherTextureId);
 
     bool uploadScene(const fw::FrameOutput& scene, FrameData& frame, std::vector<DrawRange>& opaqueDraws,
                      std::vector<DrawRange>& transparentDraws, std::vector<DrawRange>& overlayDraws);
@@ -149,8 +160,28 @@ private:
     VkPipeline overlayPipeline_ = VK_NULL_HANDLE;
     VkPipeline skyPipeline_ = VK_NULL_HANDLE;
     VkPipeline cloudSkyPipeline_ = VK_NULL_HANDLE;
+    VkPipeline rdr2CloudSkyPipeline_ = VK_NULL_HANDLE;
+    VkPipeline rdr2CloudHalfPipeline_ = VK_NULL_HANDLE;
+    VkPipeline cloudCompositePipeline_ = VK_NULL_HANDLE;
+    VkPipeline skyViewLutPipeline_ = VK_NULL_HANDLE;
     VkPipeline textPipeline_ = VK_NULL_HANDLE;
     VkFormat pipelineFormat_ = VK_FORMAT_UNDEFINED;
+
+    // Half-resolution cloud target (RGBA16F) + bilateral composite resources.
+    VkImage halfCloudImage_ = VK_NULL_HANDLE;
+    VkDeviceMemory halfCloudMemory_ = VK_NULL_HANDLE;
+    VkImageView halfCloudView_ = VK_NULL_HANDLE;
+    VkExtent2D halfCloudExtent_ = {0, 0};
+    VkSampler halfCloudSampler_ = VK_NULL_HANDLE;
+    VkDescriptorSet compositeSet_ = VK_NULL_HANDLE;  // sceneSetLayout_: b0 UBO, b1 half-res 2D texture
+
+    // Dynamic Sky-View LUT (RGBA16F, re-rendered each frame from the static
+    // atmosphere LUT atlas; bound to scene-set binding 2).
+    VkImage skyViewLutImage_ = VK_NULL_HANDLE;
+    VkDeviceMemory skyViewLutMemory_ = VK_NULL_HANDLE;
+    VkImageView skyViewLutView_ = VK_NULL_HANDLE;
+    VkExtent2D skyViewLutExtent_ = {0, 0};
+    VkSampler skyViewLutSampler_ = VK_NULL_HANDLE;
 
     std::vector<FrameData> frames_;
     std::vector<VkSemaphore> renderFinishedSemaphores_;

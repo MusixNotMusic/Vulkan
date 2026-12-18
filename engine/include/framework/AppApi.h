@@ -17,7 +17,7 @@
 
 #include <cstdint>
 
-inline constexpr uint32_t FW_APP_ABI_VERSION = 4;
+inline constexpr uint32_t FW_APP_ABI_VERSION = 5;
 inline constexpr uint32_t FW_MAX_MESHES_PER_FRAME = 64;
 inline constexpr uint32_t FW_MAX_LABELS_PER_FRAME = 32;
 inline constexpr uint32_t FW_MAX_OVERLAYS_PER_FRAME = 12;
@@ -131,12 +131,16 @@ struct OverlayText {
 // regular sky pass. `variant` selects the shader:
 //   0 = cloud.frag: WDAS cloud density volume (Beer-Lambert extinction,
 //       dual-lobe Henyey-Greenstein phase, sun ray-march, multi-scattering).
-//   1 = rdr2_clouds.frag: procedural RDR2-style clouds (SIGGRAPH 2019):
-//       2D weather map (set 1 binding 1, attached to skyTextureId), Perlin-
+//   1 = rdr2_clouds.frag: procedural RDR2-style clouds (SIGGRAPH 2019) +
+//       physically based sky/atmosphere (Hillaire, EGSR 2020):
+//       dynamic 2D weather map (FrameOutput::weatherTextureId -> scene-set
+//       binding 4, RGBA8 coverage / cloud type / wetness / shear), Perlin-
 //       Worley shape volume (skyTextureId, RGBA V4D1), Worley detail volume
 //       (FrameOutput::volumeAuxTextureId, RGBA V4D1), curved altitude shell,
-//       checkerboard planet ground, analytic atmosphere and time of day.
-//       Variant 1 field meanings:
+//       checkerboard planet ground, static atmosphere LUT atlas
+//       (CloudSettings::atmosphereLutTextureId -> scene-set binding 3), and a
+//       dynamic Sky-View LUT rendered each frame by sky_view_lut.frag into
+//       scene-set binding 2. Variant 1 field meanings:
 //         coverage    global coverage scale (1.0 = weather map as authored)
 //         density     extinction multiplier
 //         baseAltitude / topAltitude  cloud layer shell altitudes (m)
@@ -145,6 +149,7 @@ struct OverlayText {
 //         detail      high-frequency erosion strength (e.g. 0.22)
 //         silver      forward-scattering silver-lining boost
 //         steps / lightSteps  primary / sun-shadow march sample counts
+//         atmosphereLutTextureId  RGBA16F "H2D1" transmittance + multiscatter LUT
 struct CloudSettings {
     uint32_t enabled = 0;
     float coverage = 0.55f;       // variant 0: reserved; variant 1: coverage scale
@@ -157,8 +162,19 @@ struct CloudSettings {
     float silver = 1.0f;          // forward-scattering silver-lining boost
     float steps = 36.0f;          // primary ray-march samples (clamped in shader)
     float lightSteps = 5.0f;      // sun-shadow ray-march samples
-    float padding[5] = {};
+    // Kept in the former 20-byte padding slot so the struct layout stays
+    // ABI v4 compatible (offset/size of variant/halfRes unchanged).
+    float padding[4] = {};
+    // variant 1: optional RGBA16F "H2D1" static atmosphere LUT atlas
+    // (transmittance + multiple scattering, bound to scene-set binding 3).
+    uint32_t atmosphereLutTextureId = 0;
     uint32_t variant = 0;         // 0 = cloud.frag (WDAS), 1 = rdr2_clouds.frag
+    // variant 1 only: when 1, the cloud pass renders into a half-resolution
+    // RGBA16F offscreen target and cloud_composite.frag performs a full-res
+    // depth-aware (alpha = distance key) bilateral upsample. Falls back to the
+    // full-res rdr2_clouds.frag pipeline when the offscreen target or the
+    // composite pipeline is unavailable.
+    uint32_t halfRes = 0;
 };
 
 struct FrameOutput {
@@ -176,6 +192,12 @@ struct FrameOutput {
     // Optional second 3D volume bound to scene-set binding 1 while clouds are
     // enabled (rdr2_clouds.frag samples its Worley detail noise there).
     uint32_t volumeAuxTextureId = 0;
+    // Optional dynamic 2D weather map (RGBA8, repeat sampler) bound to scene-set
+    // binding 4 and sampled by rdr2_clouds.frag. Create ids with
+    // EngineApi::createDynamicTexture2D and refresh them with
+    // EngineApi::updateDynamicTexture2D (the upload is deferred to the frame
+    // command buffer). 0 falls back to the white texture.
+    uint32_t weatherTextureId = 0;
 
     // Optional volumetric cloud sky (cloud.frag / rdr2_clouds.frag).
     CloudSettings cloud;
@@ -232,6 +254,15 @@ struct EngineApi {
     // (used by MATERIAL_PBR for the packed normal/metallic map). Returns
     // baseTextureId, or 0 on failure.
     uint32_t (*attachAuxTexture)(void* user, uint32_t baseTextureId, uint32_t auxTextureId) = nullptr;
+    // Dynamic 2D texture services (ABI v5). createDynamicTexture2D allocates a
+    // width x height RGBA8_UNORM texture with a repeat sampler and optionally
+    // queues initialRgbaPixels (width*height*4 bytes) for upload. Returns the
+    // stable texture id, or 0 on failure. updateDynamicTexture2D queues a full
+    // surface update; the pixels are copied immediately into a staging buffer
+    // and uploaded in the next rendered frame's command buffer.
+    uint32_t (*createDynamicTexture2D)(void* user, uint32_t width, uint32_t height,
+                                       const void* initialRgbaPixels) = nullptr;
+    void (*updateDynamicTexture2D)(void* user, uint32_t textureId, const void* rgbaPixels) = nullptr;
 };
 
 struct AppInfo {
