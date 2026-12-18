@@ -1,0 +1,20 @@
+#pragma once
+
+#include <cstddef>
+
+namespace fw {
+
+struct SceneProjectInfo {
+    const char* id;
+    const char* name;
+    const char* dllName;
+};
+
+inline constexpr SceneProjectInfo kSceneProjects[] = {
+@FW_PROJECT_ROWS@
+};
+
+inline constexpr size_t kSceneProjectCount = sizeof(kSceneProjects) / sizeof(kSceneProjects[0]);
+inline constexpr const char* kDefaultSceneProject = "@FW_DEFAULT_PROJECT@";
+
+}  // namespace fw

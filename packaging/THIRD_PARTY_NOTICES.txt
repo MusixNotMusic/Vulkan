@@ -1,0 +1,100 @@
+Vulkan Solar System - Third-Party Notices
+=========================================
+
+This package contains third-party components. Their licenses and attribution
+requirements are listed below.
+
+1. Solar System Scope textures
+   Files: assets/textures/2k_*.jpg, assets/textures/2k_saturn_ring_alpha.png
+   Author: INOVE / Solar System Scope
+   Source: https://www.solarsystemscope.com/textures/
+   License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+            https://creativecommons.org/licenses/by/4.0/
+   The application displays the attribution in its HUD and includes the full
+   texture list in assets/textures/ATTRIBUTION.md.
+
+2. ambientCG Grass004 texture
+   File: assets/textures/terrain_grass.jpg
+   Author: ambientCG
+   Source: https://ambientcg.com/view?id=Grass004
+   License: Creative Commons CC0 1.0 Universal (public domain dedication)
+            https://creativecommons.org/publicdomain/zero/1.0/
+   The terrain_forest scene uses the color map as a tiled grass albedo.
+
+3. Walt Disney Animation Studios Cloud Data Set
+   File: assets/disney_cloud/wdas_cloud_eighth_density.r8v
+   Work: WDAS Cloud Data Set (eighth-resolution density grid, converted to an
+         R8 volume with a cropped 250x170x307 bounding box and sqrt encoding;
+         see tools/convert_disney_cloud.py and
+         assets/disney_cloud/ATTRIBUTION.md)
+   Copyright: 2017 Disney Enterprises, Inc.
+   Source: https://github.com/datalad-datasets/disneyanimation-cloud
+           https://assets.disneyanimation.com/wdas_cloud.zip
+   License: Creative Commons Attribution-ShareAlike 3.0 Unported
+            (CC BY-SA 3.0) https://creativecommons.org/licenses/by-sa/3.0/
+   Reference photograph: Kevin Udy, Colorado Clouds Blog
+            https://coclouds.com/436/cumulus/2012-07-26/ (CC BY-SA 3.0)
+   The volumetric_clouds scene displays this attribution in its HUD.
+   The adapted volume file is distributed under the same CC BY-SA 3.0 license.
+
+4. Whale Girl (大肥鱼 v2) character model and PBR textures
+   Files: assets/whale_girl/fish2.model
+          assets/whale_girl/whale_{body,outfit,parts}_{base,aux}.png
+   Author: azwosile (DeepSeek-whale-girl-3D)
+   Source: https://github.com/azwosile/DeepSeek-whale-girl-3D
+           (大肥鱼第二版/装配/FISH2_rig_r002.blend, 大肥鱼第二版/装配/tex/,
+            大肥鱼第二版/生成模型/ Tripo PBR texture sets)
+   License: Creative Commons Attribution-NonCommercial-ShareAlike 4.0
+            International (CC BY-NC-SA 4.0)
+            https://creativecommons.org/licenses/by-nc-sa/4.0/
+            NON-COMMERCIAL USE ONLY. Code/scripts in the source repository are
+            MIT; the character images, model, textures and Blender projects are
+            CC BY-NC-SA 4.0 where the maintainer has the right to grant it.
+   Modifications: skinned meshes, 63-bone skeleton and FISH2_posetest_jog
+            action samples exported to a compact binary
+            (tools/export_whale_girl_model.py); albedo/normal/roughness/metallic
+            maps downscaled to 2048x2048 and packed into base (albedo +
+            roughness alpha) / aux (normal + metallic alpha) maps
+            (tools/pack_whale_girl_textures.py). See
+            assets/whale_girl/ATTRIBUTION.md.
+   The whale_girl scene displays this attribution in its HUD. The adapted
+   files are distributed under the same CC BY-NC-SA 4.0 license. The project
+   name does not imply endorsement by DeepSeek, Tripo or Blender.
+   The whale_girl stage backdrop files (assets/whale_girl/checker_base.png,
+   checker_aux.png, shadow_blob.png, studio_sky.png) are original procedural
+   outputs of tools/generate_whale_girl_backdrop.py and contain no third-party
+   imagery.
+
+5. Vulkan Loader (vulkan-1.dll)
+   Project: https://github.com/KhronosGroup/Vulkan-Loader
+   License: Apache License 2.0
+            https://www.apache.org/licenses/LICENSE-2.0
+
+6. glslc / shaderc / glslang / SPIRV-Tools
+   File: glslc.exe
+   Projects:
+     https://github.com/google/shaderc
+     https://github.com/KhronosGroup/glslang
+     https://github.com/KhronosGroup/SPIRV-Tools
+   Licenses: Apache License 2.0; glslang is BSD-3-Clause.
+     https://www.apache.org/licenses/LICENSE-2.0
+     https://github.com/KhronosGroup/glslang/blob/main/LICENSE.txt
+
+7. Microsoft Visual C++ Runtime
+   Files: MSVCP140.dll, VCRUNTIME140.dll, VCRUNTIME140_1.dll
+   These are Microsoft redistributable runtime files, distributed under the
+   Microsoft Visual Studio license terms. See:
+   https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist
+
+8. Vulkan SDK license information
+   A copy of the Vulkan SDK license is included as
+   LICENSES/VulkanSDK-LICENSE.txt when available.
+
+The generated sky texture (assets/textures/day_sky.png) is produced by this
+project's tools/generate_sky.py and contains no third-party imagery. The cloud
+sky backdrop and volumetric scattering code in shaders/cloud.frag are original
+to this project; the cloud density data is the adapted WDAS data set listed
+above. Full attribution is available in assets/disney_cloud/ATTRIBUTION.md.
+
+The application source code is not licensed by this notice. Contact the
+project author for source licensing.

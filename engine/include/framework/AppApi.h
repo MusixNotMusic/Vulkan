@@ -1,0 +1,263 @@
+#pragma once
+
+// ---------------------------------------------------------------------------
+// Hot-reloadable application interface.
+//
+// Scene projects are compiled into DLLs (for example solar_system.dll) and
+// selected by the shared runner with --project <id>. The engine owns the window,
+// Vulkan device, textures and renderer; a project only produces CPU-side scene
+// data, which makes swapping the DLL at runtime safe.
+//
+// The same table (fw::AppEntryPoints) can also be linked directly into a
+// standalone executable that embeds a project without a DLL.
+//
+// All structs below are POD-like and cross the DLL boundary; keep the layout
+// stable and bump FW_APP_ABI_VERSION when it changes.
+// ---------------------------------------------------------------------------
+
+#include <cstdint>
+
+inline constexpr uint32_t FW_APP_ABI_VERSION = 4;
+inline constexpr uint32_t FW_MAX_MESHES_PER_FRAME = 64;
+inline constexpr uint32_t FW_MAX_LABELS_PER_FRAME = 32;
+inline constexpr uint32_t FW_MAX_OVERLAYS_PER_FRAME = 12;
+inline constexpr uint32_t FW_MAX_SHADOW_CASTERS = 16;
+inline constexpr uint32_t FW_INVALID_TEXTURE = 0xFFFFFFFFu;
+
+namespace fw {
+
+enum class LogLevel : int32_t {
+    Info = 0,
+    Warn = 1,
+    Error = 2,
+};
+
+enum TextureFlags : uint32_t {
+    TEXTURE_SRGB = 1u << 0,
+    TEXTURE_CLAMP = 1u << 1,
+    // Header-prefixed R8 volume ("V3D1", width, height, depth, then tightly
+    // packed 8-bit voxels: x fastest, then y, then z). Creates a 3D texture
+    // with a box-filtered mip chain (sampled via textureLod).
+    TEXTURE_VOLUME = 1u << 2,
+};
+
+enum MaterialFlags : uint32_t {
+    MATERIAL_UNLIT = 1u << 0,
+    MATERIAL_TRANSPARENT = 1u << 1,
+    MATERIAL_RING = 1u << 2,
+    MATERIAL_ADDITIVE = 1u << 3,
+    MATERIAL_RECEIVES_RING_SHADOW = 1u << 4,
+    // Metallic-roughness PBR (Cook-Torrance GGX). The mesh's textureId must be
+    // a pair bound with EngineApi::attachAuxTexture(): binding 0 = base color
+    // (sRGB) with roughness in alpha, binding 1 = tangent-space normal (RGB,
+    // linear) with metallic in alpha. pc.roughness / pc.metallic act as
+    // multipliers on the packed texture channels.
+    MATERIAL_PBR = 1u << 5,
+    // Screen-space overlay (depth test and depth write disabled, alpha blend)
+    // drawn after all other scene geometry, e.g. for skeleton visualisation.
+    MATERIAL_OVERLAY = 1u << 6,
+};
+
+// Interleaved vertex, matching the scene pipeline in engine/src/Renderer.cpp.
+//   location 0: position
+//   location 1: normal
+//   location 2: color (multiplied with the material base color)
+//   location 3: uv
+struct Vertex {
+    float position[3] = {0.0f, 0.0f, 0.0f};
+    float normal[3] = {0.0f, 0.0f, 1.0f};
+    float color[3] = {1.0f, 1.0f, 1.0f};
+    float uv[2] = {0.0f, 0.0f};
+};
+
+// Windows virtual-key codes are used directly (e.g. 'W', VK_SPACE, VK_F5).
+struct Input {
+    float mouseX = 0.0f;
+    float mouseY = 0.0f;
+    float scrollDelta = 0.0f;
+    uint8_t keys[256] = {};        // held down this frame
+    uint8_t keyPressed[256] = {};  // transitioned to down this frame
+    uint8_t mouseButtons[8] = {};  // 0 = left, 1 = right, 2 = middle, 3/4 = X1/X2
+};
+
+struct FrameInfo {
+    float deltaTime = 0.0f;  // seconds, clamped to avoid huge steps
+    float totalTime = 0.0f;  // seconds since engine start
+    uint32_t width = 0;
+    uint32_t height = 0;
+    Input input;
+};
+
+// One draw call. All pointers are only valid for the duration of fwAppFrame();
+// the engine copies the data immediately.
+struct MeshDraw {
+    const Vertex* vertices = nullptr;
+    uint32_t vertexCount = 0;
+    const uint32_t* indices = nullptr;
+    uint32_t indexCount = 0;
+    float model[16] = {};  // column-major
+    uint32_t textureId = 0;  // 0 = built-in white texture
+    uint32_t materialFlags = 0;
+    float baseColor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    float specular = 0.2f;
+    float emissive = 1.0f;
+    float roughness = 0.35f;
+    // Multiplier on the packed metallic channel for MATERIAL_PBR (set 1.0 to
+    // use the texture value as-is). Ignored by the legacy shading path.
+    float metallic = 0.0f;
+    // Analytic sun shadow caster. Set radius to 0 to disable.
+    float shadowCenter[3] = {0.0f, 0.0f, 0.0f};
+    float shadowRadius = 0.0f;
+};
+
+// Text label anchored in world space. The engine projects it to the screen.
+struct LabelDraw {
+    float position[3] = {0.0f, 0.0f, 0.0f};
+    float color[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    float sizePx = 20.0f;  // at 800p; scaled with the window height
+    const char* text = nullptr;  // UTF-8
+};
+
+// Screen-space text. x/y are normalized [0,1] from the top-left corner.
+struct OverlayText {
+    const char* text = nullptr;  // UTF-8
+    float x = 0.0f;
+    float y = 0.0f;
+    float sizePx = 18.0f;  // at 800p; scaled with the window height
+    float color[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+};
+
+// Volumetric cloud layer rendered by a full-screen sky pass that replaces the
+// regular sky pass. `variant` selects the shader:
+//   0 = cloud.frag: WDAS cloud density volume (Beer-Lambert extinction,
+//       dual-lobe Henyey-Greenstein phase, sun ray-march, multi-scattering).
+//   1 = rdr2_clouds.frag: procedural RDR2-style clouds (SIGGRAPH 2019):
+//       2D weather map (set 1 binding 1, attached to skyTextureId), Perlin-
+//       Worley shape volume (skyTextureId, RGBA V4D1), Worley detail volume
+//       (FrameOutput::volumeAuxTextureId, RGBA V4D1), curved altitude shell,
+//       checkerboard planet ground, analytic atmosphere and time of day.
+//       Variant 1 field meanings:
+//         coverage    global coverage scale (1.0 = weather map as authored)
+//         density     extinction multiplier
+//         baseAltitude / topAltitude  cloud layer shell altitudes (m)
+//         wind        wind / evolution speed multiplier
+//         noiseScale  weather map world scale (tiles per metre, e.g. 1/9000)
+//         detail      high-frequency erosion strength (e.g. 0.22)
+//         silver      forward-scattering silver-lining boost
+//         steps / lightSteps  primary / sun-shadow march sample counts
+struct CloudSettings {
+    uint32_t enabled = 0;
+    float coverage = 0.55f;       // variant 0: reserved; variant 1: coverage scale
+    float density = 1.0f;         // extinction multiplier
+    float baseAltitude = 1100.0f; // variant 1: cloud shell base altitude (m)
+    float topAltitude = 4000.0f;  // variant 1: cloud shell top altitude (m)
+    float wind = 1.0f;            // variant 1: wind / evolution speed
+    float noiseScale = 1.0f / 18000.0f; // variant 1: weather map world scale
+    float detail = 0.35f;         // variant 1: erosion strength
+    float silver = 1.0f;          // forward-scattering silver-lining boost
+    float steps = 36.0f;          // primary ray-march samples (clamped in shader)
+    float lightSteps = 5.0f;      // sun-shadow ray-march samples
+    float padding[5] = {};
+    uint32_t variant = 0;         // 0 = cloud.frag (WDAS), 1 = rdr2_clouds.frag
+};
+
+struct FrameOutput {
+    float clearColor[4] = {0.01f, 0.012f, 0.02f, 1.0f};
+    float viewProj[16] = {};  // column-major
+    float cameraPosition[3] = {0.0f, 0.0f, 0.0f};
+    float time = 0.0f;
+    float lightPosition[3] = {0.0f, 0.0f, 0.0f};
+    float lightIntensity = 1.0f;
+    float lightColor[3] = {1.0f, 0.96f, 0.9f};
+    float exposure = 1.0f;
+    float ambientColor[3] = {0.012f, 0.017f, 0.03f};
+    float padding0 = 0.0f;
+    uint32_t skyTextureId = 0;
+    // Optional second 3D volume bound to scene-set binding 1 while clouds are
+    // enabled (rdr2_clouds.frag samples its Worley detail noise there).
+    uint32_t volumeAuxTextureId = 0;
+
+    // Optional volumetric cloud sky (cloud.frag / rdr2_clouds.frag).
+    CloudSettings cloud;
+
+    // --- ABI v4: PBR environment + cloud-mist integration ---
+    // Hemispheric ambient for MATERIAL_PBR: sky irradiance for up-facing
+    // normals and bounce irradiance (e.g. a cloud sea) for down-facing ones.
+    // Linear HDR values; tone mapped together with direct light.
+    float pbrSkyAmbient[3] = {0.20f, 0.30f, 0.48f};
+    float padding2 = 0.0f;
+    float pbrGroundAmbient[3] = {0.34f, 0.38f, 0.46f};
+    float padding3 = 0.0f;
+    // Local cloud-deck mist for MATERIAL_PBR (only when cloud.enabled != 0).
+    // cloudMistStrength <= 0 disables it. World-space, meters.
+    float cloudMistHeight = 0.0f;     // Y of the cloud deck surface
+    float cloudMistThickness = 1.0f;  // vertical transition thickness
+    float cloudMistStrength = 0.0f;   // 0..1 fog density scale
+    float cloudMistPad = 0.0f;
+    // Multiplicative colour tint for the sky texture pass (sky.frag), e.g. a
+    // warm dusk grade. Default white leaves existing scenes unchanged.
+    float skyTint[3] = {1.0f, 1.0f, 1.0f};
+    float skyTintPad = 0.0f;
+
+    // Optional planetary ring shadow (Saturn). Set strength to 0 to disable.
+    float ringCenter[3] = {0.0f, 0.0f, 0.0f};
+    float ringInnerRadius = 0.0f;
+    float ringNormal[3] = {0.0f, 1.0f, 0.0f};
+    float ringOuterRadius = 0.0f;
+    float ringShadowStrength = 0.0f;
+    float padding1[3] = {0.0f, 0.0f, 0.0f};
+
+    uint32_t meshCount = 0;
+    MeshDraw meshes[FW_MAX_MESHES_PER_FRAME];
+
+    uint32_t labelCount = 0;
+    LabelDraw labels[FW_MAX_LABELS_PER_FRAME];
+
+    uint32_t overlayCount = 0;
+    OverlayText overlays[FW_MAX_OVERLAYS_PER_FRAME];
+};
+
+// Services provided by the engine to the app DLL.
+struct EngineApi {
+    uint32_t abiVersion = FW_APP_ABI_VERSION;
+    void* user = nullptr;
+    void (*logMessage)(void* user, LogLevel level, const char* message) = nullptr;
+    void (*setWindowTitle)(void* user, const char* title) = nullptr;
+    const char* (*getGpuName)(void* user) = nullptr;
+    const char* (*getAssetDirectory)(void* user) = nullptr;
+    // Loads (and caches) an image. relativePath is resolved against the asset
+    // directory. Returns a stable texture id, or FW_INVALID_TEXTURE on failure.
+    uint32_t (*loadTexture)(void* user, const char* relativePath, uint32_t flags) = nullptr;
+    // Binds auxTextureId to set 1 binding 1 of baseTextureId's descriptor set
+    // (used by MATERIAL_PBR for the packed normal/metallic map). Returns
+    // baseTextureId, or 0 on failure.
+    uint32_t (*attachAuxTexture)(void* user, uint32_t baseTextureId, uint32_t auxTextureId) = nullptr;
+};
+
+struct AppInfo {
+    const char* name = nullptr;
+    uint32_t abiVersion = FW_APP_ABI_VERSION;
+};
+
+// Optional entry points for a project compiled directly into an executable.
+// The runner uses the same table when it loads a scene project DLL.
+struct AppEntryPoints {
+    const AppInfo* (*getInfo)() = nullptr;
+    bool (*init)(const EngineApi* api, void** outState) = nullptr;
+    void (*frame)(void* state, const FrameInfo* info, FrameOutput* out) = nullptr;
+    void (*shutdown)(void* state) = nullptr;
+};
+
+}  // namespace fw
+
+// Entry points exported by the app DLL:
+//
+//   const fw::AppInfo* fwAppInfo();
+//   bool fwAppInit(const fw::EngineApi* api, void** outState);
+//   void fwAppFrame(void* state, const fw::FrameInfo* info, fw::FrameOutput* out);
+//   void fwAppShutdown(void* state);
+#if defined(_WIN32)
+#define FW_APP_EXPORT extern "C" __declspec(dllexport)
+#else
+#define FW_APP_EXPORT extern "C" __attribute__((visibility("default")))
+#endif

@@ -1,0 +1,21 @@
+# Build output
+/build/
+/dist/
+/out/
+/.cache/
+compile_commands.json
+
+# Visual Studio / VS Code user state
+/.vs/
+/.vscode/settings.json
+*.user
+*.suo
+*.sln.DotSettings.user
+
+# Generated shader cache
+/shader_cache/
+*.spv
+
+# Misc
+.hot-reload.log
+imgui.ini

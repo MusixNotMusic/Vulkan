@@ -1,0 +1,10 @@
+# Scene project manifest
+# id|Display Name
+#
+# Add a line here and create projects/<id>/CMakeLists.txt to register another
+# hot-reloadable scene project. The first entry is the default project.
+solar_system|Solar System
+scene_template|Scene Template
+terrain_forest|Terrain Forest
+volumetric_clouds|Volumetric Clouds
+whale_girl|Whale Girl PBR Cloud
