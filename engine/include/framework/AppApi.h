@@ -17,7 +17,7 @@
 
 #include <cstdint>
 
-inline constexpr uint32_t FW_APP_ABI_VERSION = 5;
+inline constexpr uint32_t FW_APP_ABI_VERSION = 6;
 inline constexpr uint32_t FW_MAX_MESHES_PER_FRAME = 64;
 inline constexpr uint32_t FW_MAX_LABELS_PER_FRAME = 32;
 inline constexpr uint32_t FW_MAX_OVERLAYS_PER_FRAME = 12;
@@ -168,13 +168,32 @@ struct CloudSettings {
     // variant 1: optional RGBA16F "H2D1" static atmosphere LUT atlas
     // (transmittance + multiple scattering, bound to scene-set binding 3).
     uint32_t atmosphereLutTextureId = 0;
-    uint32_t variant = 0;         // 0 = cloud.frag (WDAS), 1 = rdr2_clouds.frag
+    uint32_t variant = 0;         // 0 = cloud.frag (WDAS), 1 = rdr2_clouds.frag, 2 = rdr2_clouds_v2 temporal pipeline
     // variant 1 only: when 1, the cloud pass renders into a half-resolution
     // RGBA16F offscreen target and cloud_composite.frag performs a full-res
     // depth-aware (alpha = distance key) bilateral upsample. Falls back to the
     // full-res rdr2_clouds.frag pipeline when the offscreen target or the
     // composite pipeline is unavailable.
     uint32_t halfRes = 0;
+
+    // --- ABI v6: RDR2-style clouds v2 (variant 2) --------------------------
+    // Variant 2 always renders the cloud pass at half resolution into an
+    // RGBA16F raw target, resolves it through a per-frame-slot temporal
+    // reprojection/accumulation pass (history is two frames old, matching the
+    // engine's two-frame-in-flight slots), and composites it full-res with the
+    // same depth-aware Catmull-Rom filter as v1. Set temporalEnabled = 0 to
+    // bypass history accumulation (the temporal pass then passes the current
+    // frame through unchanged).
+    uint32_t temporalEnabled = 1;
+    // Non-zero for one frame asks the renderer to invalidate both temporal
+    // history slots (teleport, preset switch, scene reset, ...).
+    uint32_t historyReset = 0;
+    // Weight of the new sample when blending with reprojected history.
+    // Clamped by the engine to [0.01, 1.0]; 1.0 is equivalent to no history.
+    float temporalBlend = 0.12f;
+    // Debug visualisation rendered by the v2 temporal/composite passes:
+    //   0 = off, 1 = history accept/reject mask, 2 = signed distance key.
+    uint32_t debugView = 0;
 };
 
 struct FrameOutput {

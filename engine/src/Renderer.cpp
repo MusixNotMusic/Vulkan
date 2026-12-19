@@ -70,6 +70,9 @@ bool Renderer::init(VulkanContext& context, Window& window, ShaderCompiler& shad
     if (!createHalfCloudTarget()) {
         logging::warn("Half-resolution cloud target unavailable; RDR2 clouds will render at full resolution.");
     }
+    if (!createV2CloudTargets()) {
+        logging::warn("RDR2 clouds v2 temporal targets unavailable; v2 will fall back to the v1 pipeline.");
+    }
     if (!createSkyViewLutTarget()) {
         logging::warn("Sky-view LUT target unavailable; RDR2 clouds cannot use the physical sky-view LUT.");
     }
@@ -111,6 +114,7 @@ void Renderer::shutdown() {
     destroyRenderFinishedSemaphores();
     destroyFrameData();
     destroySkyViewLutTarget();
+    destroyV2CloudTargets();
     destroyHalfCloudTarget();
     destroyDescriptorResources();
     textRenderer_.shutdown();
@@ -167,17 +171,18 @@ bool Renderer::createDescriptorResources() {
         return false;
     }
 
-    // +1 set for the cloud composite descriptor (binding 0 dummy UBO, binding 1
-    // half-resolution cloud texture).
+    // Per frame slot: main scene set, temporal resolve set (b1 raw, b2 history)
+    // and composite set (b1 resolved). Plus the shared v1 composite set.
+    const uint32_t totalSets = kFramesInFlight + 1 + kFramesInFlight * 2;
     VkDescriptorPoolSize poolSizes[2] = {};
     poolSizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    poolSizes[0].descriptorCount = kFramesInFlight + 1;
+    poolSizes[0].descriptorCount = totalSets;
     poolSizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    poolSizes[1].descriptorCount = kFramesInFlight * 4 + 4;
+    poolSizes[1].descriptorCount = totalSets * 4;
 
     VkDescriptorPoolCreateInfo poolCreateInfo = {};
     poolCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    poolCreateInfo.maxSets = kFramesInFlight + 1;
+    poolCreateInfo.maxSets = totalSets;
     poolCreateInfo.poolSizeCount = 2;
     poolCreateInfo.pPoolSizes = poolSizes;
     if (vkCreateDescriptorPool(context_->device, &poolCreateInfo, nullptr, &sceneDescriptorPool_) != VK_SUCCESS) {
@@ -362,6 +367,64 @@ bool Renderer::createFrameData() {
         vkUpdateDescriptorSets(context_->device, 4, compositeWrites, 0, nullptr);
         updateCompositeDescriptor();
     }
+
+    // v2 temporal/composite descriptor sets (one pair per frame slot).
+    // Binding 0 is this slot's scene UBO; bindings 1..4 default to the white
+    // texture and are repointed at the v2 half-res targets by
+    // updateV2DescriptorSets() / updateV2DescriptorsForSlot().
+    for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) {
+        VkDescriptorSetAllocateInfo v2Allocate = {};
+        v2Allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        v2Allocate.descriptorPool = sceneDescriptorPool_;
+        v2Allocate.descriptorSetCount = 1;
+        v2Allocate.pSetLayouts = &sceneSetLayout_;
+        VkDescriptorSet sets[2] = {};
+        if (vkAllocateDescriptorSets(context_->device, &v2Allocate, sets) != VK_SUCCESS ||
+            vkAllocateDescriptorSets(context_->device, &v2Allocate, &sets[1]) != VK_SUCCESS) {
+            logging::warn("Could not allocate RDR2 clouds v2 descriptor sets; v2 will fall back to v1.");
+            v2TemporalSets_[slot] = VK_NULL_HANDLE;
+            v2CompositeSets_[slot] = VK_NULL_HANDLE;
+            continue;
+        }
+        v2TemporalSets_[slot] = sets[0];
+        v2CompositeSets_[slot] = sets[1];
+
+        VkDescriptorBufferInfo v2BufferInfo = {};
+        v2BufferInfo.buffer = frames_[slot].sceneUniformBuffer.handle;
+        v2BufferInfo.offset = 0;
+        v2BufferInfo.range = sizeof(SceneUniforms);
+        VkDescriptorImageInfo whiteInfo = {};
+        whiteInfo.sampler = textureCache_.sampler(textureCache_.whiteTexture());
+        whiteInfo.imageView = textureCache_.imageView(textureCache_.whiteTexture());
+        whiteInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        VkWriteDescriptorSet v2Writes[5] = {};
+        v2Writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        v2Writes[0].dstSet = sets[0];
+        v2Writes[0].dstBinding = 0;
+        v2Writes[0].descriptorCount = 1;
+        v2Writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        v2Writes[0].pBufferInfo = &v2BufferInfo;
+        // The same writes initialise both sets' binding 0 first, then samplers.
+        VkDescriptorBufferInfo secondBufferInfo = v2BufferInfo;
+        VkWriteDescriptorSet secondUbo = v2Writes[0];
+        secondUbo.dstSet = sets[1];
+        secondUbo.pBufferInfo = &secondBufferInfo;
+        vkUpdateDescriptorSets(context_->device, 1, &v2Writes[0], 0, nullptr);
+        vkUpdateDescriptorSets(context_->device, 1, &secondUbo, 0, nullptr);
+        for (VkDescriptorSet set : sets) {
+            for (uint32_t binding = 1; binding < 5; ++binding) {
+                VkWriteDescriptorSet write = {};
+                write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                write.dstSet = set;
+                write.dstBinding = binding;
+                write.descriptorCount = 1;
+                write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                write.pImageInfo = &whiteInfo;
+                vkUpdateDescriptorSets(context_->device, 1, &write, 0, nullptr);
+            }
+        }
+    }
+    updateV2DescriptorSets();
     return true;
 }
 
@@ -391,6 +454,10 @@ void Renderer::destroyFrameData() {
         frame.sceneSet = VK_NULL_HANDLE;
     }
     compositeSet_ = VK_NULL_HANDLE;
+    for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) {
+        v2TemporalSets_[slot] = VK_NULL_HANDLE;
+        v2CompositeSets_[slot] = VK_NULL_HANDLE;
+    }
 }
 
 bool Renderer::createRenderFinishedSemaphores() {
@@ -639,6 +706,9 @@ bool Renderer::createPipelines(std::string& error) {
     VkPipeline newRdr2CloudSky = VK_NULL_HANDLE;
     VkPipeline newRdr2CloudHalf = VK_NULL_HANDLE;
     VkPipeline newCloudComposite = VK_NULL_HANDLE;
+    VkPipeline newRdr2V2Cloud = VK_NULL_HANDLE;
+    VkPipeline newRdr2V2Temporal = VK_NULL_HANDLE;
+    VkPipeline newRdr2V2Composite = VK_NULL_HANDLE;
     VkPipeline newSkyViewLut = VK_NULL_HANDLE;
     VkPipeline newText = VK_NULL_HANDLE;
 
@@ -652,6 +722,9 @@ bool Renderer::createPipelines(std::string& error) {
         if (newRdr2CloudSky != VK_NULL_HANDLE) vkDestroyPipeline(context_->device, newRdr2CloudSky, nullptr);
         if (newRdr2CloudHalf != VK_NULL_HANDLE) vkDestroyPipeline(context_->device, newRdr2CloudHalf, nullptr);
         if (newCloudComposite != VK_NULL_HANDLE) vkDestroyPipeline(context_->device, newCloudComposite, nullptr);
+        if (newRdr2V2Cloud != VK_NULL_HANDLE) vkDestroyPipeline(context_->device, newRdr2V2Cloud, nullptr);
+        if (newRdr2V2Temporal != VK_NULL_HANDLE) vkDestroyPipeline(context_->device, newRdr2V2Temporal, nullptr);
+        if (newRdr2V2Composite != VK_NULL_HANDLE) vkDestroyPipeline(context_->device, newRdr2V2Composite, nullptr);
         if (newSkyViewLut != VK_NULL_HANDLE) vkDestroyPipeline(context_->device, newSkyViewLut, nullptr);
         if (newText != VK_NULL_HANDLE) vkDestroyPipeline(context_->device, newText, nullptr);
     };
@@ -723,6 +796,32 @@ bool Renderer::createPipelines(std::string& error) {
             logging::warn("cloud_composite.frag pipeline unavailable: %s", compositeError.c_str());
             error.clear();
         }
+        // RDR2 clouds v2: raw half-res cloud pass, temporal resolve pass and
+        // full-res depth-aware composite. All optional; variant 2 falls back to
+        // the v1 full-screen pipeline when any stage is missing.
+        std::string v2CloudError;
+        newRdr2V2Cloud = buildPipeline("sky.vert", "rdr2_clouds_v2.frag", false, true, false, false, false, false,
+                                       v2CloudError, VK_FORMAT_R16G16B16A16_SFLOAT, VK_SAMPLE_COUNT_1_BIT, false);
+        if (newRdr2V2Cloud == VK_NULL_HANDLE) {
+            logging::warn("rdr2_clouds_v2.frag pipeline unavailable: %s", v2CloudError.c_str());
+            error.clear();
+        }
+        std::string v2TemporalError;
+        newRdr2V2Temporal =
+            buildPipeline("sky.vert", "rdr2_clouds_v2_temporal.frag", false, true, false, false, false, false,
+                          v2TemporalError, VK_FORMAT_R16G16B16A16_SFLOAT, VK_SAMPLE_COUNT_1_BIT, false);
+        if (newRdr2V2Temporal == VK_NULL_HANDLE) {
+            logging::warn("rdr2_clouds_v2_temporal.frag pipeline unavailable: %s", v2TemporalError.c_str());
+            error.clear();
+        }
+        std::string v2CompositeError;
+        newRdr2V2Composite =
+            buildPipeline("sky.vert", "rdr2_clouds_v2_composite.frag", false, true, false, false, false, false,
+                          v2CompositeError);
+        if (newRdr2V2Composite == VK_NULL_HANDLE) {
+            logging::warn("rdr2_clouds_v2_composite.frag pipeline unavailable: %s", v2CompositeError.c_str());
+            error.clear();
+        }
         // Dynamic Sky-View LUT (192x108 RGBA16F): renders the physical sky
         // atmosphere from the current camera altitude / sun direction.
         std::string skyLutError;
@@ -750,6 +849,9 @@ bool Renderer::createPipelines(std::string& error) {
     rdr2CloudSkyPipeline_ = newRdr2CloudSky;
     rdr2CloudHalfPipeline_ = newRdr2CloudHalf;
     cloudCompositePipeline_ = newCloudComposite;
+    rdr2V2CloudPipeline_ = newRdr2V2Cloud;
+    rdr2V2TemporalPipeline_ = newRdr2V2Temporal;
+    rdr2V2CompositePipeline_ = newRdr2V2Composite;
     skyViewLutPipeline_ = newSkyViewLut;
     textPipeline_ = newText;
     pipelineFormat_ = swapchain_.format();
@@ -775,6 +877,9 @@ void Renderer::destroyPipelines() {
     destroy(rdr2CloudSkyPipeline_);
     destroy(rdr2CloudHalfPipeline_);
     destroy(cloudCompositePipeline_);
+    destroy(rdr2V2CloudPipeline_);
+    destroy(rdr2V2TemporalPipeline_);
+    destroy(rdr2V2CompositePipeline_);
     destroy(skyViewLutPipeline_);
     destroy(textPipeline_);
 }
@@ -928,6 +1033,169 @@ void Renderer::updateCompositeDescriptor() {
     write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     write.pImageInfo = &info;
     vkUpdateDescriptorSets(context_->device, 1, &write, 0, nullptr);
+}
+
+bool Renderer::createCloudTarget(uint32_t width, uint32_t height, VkFormat format, CloudTarget& target) {
+    destroyCloudTarget(target);
+    if (width == 0 || height == 0) {
+        return false;
+    }
+    if (!context_->createImage2D(width, height, format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                                 target.image, target.memory)) {
+        logging::warn("RDR2 v2 cloud target creation failed (%ux%u).", width, height);
+        target = {};
+        return false;
+    }
+    VkImageViewCreateInfo viewInfo = {};
+    viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    viewInfo.image = target.image;
+    viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.format = format;
+    viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    if (vkCreateImageView(context_->device, &viewInfo, nullptr, &target.view) != VK_SUCCESS) {
+        logging::warn("RDR2 v2 cloud target image view creation failed.");
+        destroyCloudTarget(target);
+        return false;
+    }
+    return true;
+}
+
+void Renderer::destroyCloudTarget(CloudTarget& target) {
+    if (context_ == nullptr || context_->device == VK_NULL_HANDLE) {
+        target = {};
+        return;
+    }
+    if (target.view != VK_NULL_HANDLE) {
+        vkDestroyImageView(context_->device, target.view, nullptr);
+    }
+    if (target.image != VK_NULL_HANDLE) {
+        vkDestroyImage(context_->device, target.image, nullptr);
+    }
+    if (target.memory != VK_NULL_HANDLE) {
+        vkFreeMemory(context_->device, target.memory, nullptr);
+    }
+    target = {};
+}
+
+bool Renderer::createV2CloudTargets() {
+    destroyV2CloudTargets();
+    if (context_ == nullptr || context_->device == VK_NULL_HANDLE) {
+        return false;
+    }
+    const VkExtent2D full = swapchain_.extent();
+    const uint32_t width = std::max(1u, full.width / 2);
+    const uint32_t height = std::max(1u, full.height / 2);
+    const VkFormat format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    bool ok = true;
+    for (uint32_t slot = 0; slot < kFramesInFlight && ok; ++slot) {
+        ok = createCloudTarget(width, height, format, v2RawTargets_[slot]);
+        for (uint32_t i = 0; i < 2 && ok; ++i) {
+            ok = createCloudTarget(width, height, format, v2AccumTargets_[slot][i]);
+        }
+    }
+    if (!ok) {
+        destroyV2CloudTargets();
+        return false;
+    }
+    // Prime every target in SHADER_READ_ONLY so the first render pass can
+    // transition from a known layout and descriptor bindings are valid even if
+    // v2 is never used during the lifetime of the process.
+    VkCommandBuffer commandBuffer = context_->beginImmediateCommands();
+    if (commandBuffer == VK_NULL_HANDLE) {
+        destroyV2CloudTargets();
+        return false;
+    }
+    for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) {
+        VkImage images[3] = {v2RawTargets_[slot].image, v2AccumTargets_[slot][0].image, v2AccumTargets_[slot][1].image};
+        for (VkImage image : images) {
+            VkImageMemoryBarrier barrier = {};
+            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            barrier.srcAccessMask = 0;
+            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.image = image;
+            barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        }
+    }
+    if (!context_->endImmediateCommands(commandBuffer)) {
+        destroyV2CloudTargets();
+        return false;
+    }
+    for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) {
+        v2HistoryIndex_[slot] = 0;
+        v2HistoryValid_[slot] = false;
+        std::memset(v2PrevViewProj_[slot], 0, sizeof(v2PrevViewProj_[slot]));
+        std::memset(v2PrevCameraPosition_[slot], 0, sizeof(v2PrevCameraPosition_[slot]));
+    }
+    updateV2DescriptorSets();
+    return true;
+}
+
+void Renderer::destroyV2CloudTargets() {
+    for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) {
+        destroyCloudTarget(v2RawTargets_[slot]);
+        destroyCloudTarget(v2AccumTargets_[slot][0]);
+        destroyCloudTarget(v2AccumTargets_[slot][1]);
+        v2HistoryIndex_[slot] = 0;
+        v2HistoryValid_[slot] = false;
+    }
+}
+
+void Renderer::updateV2DescriptorsForSlot(uint32_t slot) {
+    if (slot >= kFramesInFlight || context_ == nullptr || context_->device == VK_NULL_HANDLE) {
+        return;
+    }
+    if (v2TemporalSets_[slot] == VK_NULL_HANDLE || v2CompositeSets_[slot] == VK_NULL_HANDLE) {
+        return;
+    }
+    if (v2RawTargets_[slot].view == VK_NULL_HANDLE || v2AccumTargets_[slot][0].view == VK_NULL_HANDLE ||
+        v2AccumTargets_[slot][1].view == VK_NULL_HANDLE) {
+        return;
+    }
+    const uint32_t readIndex = v2HistoryIndex_[slot] & 1u;
+    const uint32_t writeIndex = readIndex ^ 1u;
+    VkSampler sampler = halfCloudSampler_ != VK_NULL_HANDLE ? halfCloudSampler_
+                                                            : textureCache_.sampler(textureCache_.whiteTexture());
+    VkDescriptorImageInfo rawInfo = {};
+    rawInfo.sampler = sampler;
+    rawInfo.imageView = v2RawTargets_[slot].view;
+    rawInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    VkDescriptorImageInfo historyInfo = {};
+    historyInfo.sampler = sampler;
+    historyInfo.imageView = v2AccumTargets_[slot][readIndex].view;
+    historyInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    VkDescriptorImageInfo resolvedInfo = {};
+    resolvedInfo.sampler = sampler;
+    resolvedInfo.imageView = v2AccumTargets_[slot][writeIndex].view;
+    resolvedInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+    VkWriteDescriptorSet writes[3] = {};
+    writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[0].dstSet = v2TemporalSets_[slot];
+    writes[0].dstBinding = 1;
+    writes[0].descriptorCount = 1;
+    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[0].pImageInfo = &rawInfo;
+    writes[1] = writes[0];
+    writes[1].dstSet = v2TemporalSets_[slot];
+    writes[1].dstBinding = 2;
+    writes[1].pImageInfo = &historyInfo;
+    writes[2] = writes[0];
+    writes[2].dstSet = v2CompositeSets_[slot];
+    writes[2].dstBinding = 1;
+    writes[2].pImageInfo = &resolvedInfo;
+    vkUpdateDescriptorSets(context_->device, 3, writes, 0, nullptr);
+}
+
+void Renderer::updateV2DescriptorSets() {
+    for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) {
+        updateV2DescriptorsForSlot(slot);
+    }
 }
 
 bool Renderer::createSkyViewLutTarget() {
@@ -1343,7 +1611,34 @@ void Renderer::updateSceneUniforms(const fw::FrameOutput& scene, FrameData& fram
     uniforms.skyTint[2] = scene.skyTint[2];
     uniforms.skyTint[3] = scene.skyTintPad;
 
+    // --- RDR2 clouds v2 temporal state ----------------------------------------
+    const uint32_t slot = static_cast<uint32_t>(&frame - frames_.data());
+    const bool v2Active = scene.cloud.enabled != 0 && scene.cloud.variant == 2;
+    const bool v2TemporalActive = v2Active && scene.cloud.temporalEnabled != 0;
+    if (!v2Active || scene.cloud.temporalEnabled == 0 || scene.cloud.historyReset != 0) {
+        for (bool& valid : v2HistoryValid_) {
+            valid = false;
+        }
+    }
+    const bool historyValid = v2TemporalActive && v2HistoryValid_[slot];
+    std::memcpy(uniforms.prevViewProj, v2PrevViewProj_[slot], sizeof(uniforms.prevViewProj));
+    std::memcpy(uniforms.prevCameraPosition, v2PrevCameraPosition_[slot], sizeof(uniforms.prevCameraPosition));
+    uniforms.cloudV2[0] = std::clamp(scene.cloud.temporalBlend, 0.01f, 1.0f);
+    uniforms.cloudV2[1] = historyValid ? 1.0f : 0.0f;
+    uniforms.cloudV2[2] = static_cast<float>(v2FrameCounter_ % 4096u);
+    uniforms.cloudV2[3] = static_cast<float>(scene.cloud.debugView);
+
     std::memcpy(frame.sceneUniformBuffer.mapped, &uniforms, sizeof(uniforms));
+
+    // This slot's history is written by the upcoming frame; the next time the
+    // slot is used (two frames later) it reprojects against these matrices.
+    std::memcpy(v2PrevViewProj_[slot], scene.viewProj, sizeof(v2PrevViewProj_[slot]));
+    v2PrevCameraPosition_[slot][0] = scene.cameraPosition[0];
+    v2PrevCameraPosition_[slot][1] = scene.cameraPosition[1];
+    v2PrevCameraPosition_[slot][2] = scene.cameraPosition[2];
+    v2PrevCameraPosition_[slot][3] = 1.0f;
+    v2HistoryValid_[slot] = v2TemporalActive;
+    ++v2FrameCounter_;
 }
 
 void Renderer::bindSceneVolume(FrameData& frame, uint32_t volumeTextureId) {
@@ -1424,7 +1719,8 @@ bool Renderer::recordCommands(FrameData& frame, uint32_t imageIndex, const std::
     // Renders the atmosphere's in-scattered sky radiance + transmittance from
     // the current camera altitude and sun direction into a 192x108 RGBA16F
     // target sampled by rdr2_clouds.frag (scene-set binding 2).
-    const bool renderSkyViewLut = scene.cloud.enabled != 0 && scene.cloud.variant == 1 &&
+    const bool renderSkyViewLut = scene.cloud.enabled != 0 &&
+                                  (scene.cloud.variant == 1 || scene.cloud.variant == 2) &&
                                   skyViewLutPipeline_ != VK_NULL_HANDLE && skyViewLutImage_ != VK_NULL_HANDLE &&
                                   skyViewLutExtent_.width > 0 && skyViewLutExtent_.height > 0;
     if (renderSkyViewLut) {
@@ -1559,6 +1855,143 @@ bool Renderer::recordCommands(FrameData& frame, uint32_t imageIndex, const std::
         }
     }
 
+    // ---- RDR2 clouds v2: raw half-res pass -> temporal resolve -> composite -
+    // Per-slot resources: raw target + ping-pong accumulated targets. The
+    // temporal pass reads history written by this slot two frames ago and
+    // writes the opposite accumulator; the full-res composite pass (in the main
+    // rendering scope below) samples the resolved accumulator.
+    const uint32_t v2Slot = static_cast<uint32_t>(&frame - frames_.data()) % kFramesInFlight;
+    uint32_t v2HistoryRead = v2HistoryIndex_[v2Slot] & 1u;
+    const uint32_t v2HistoryWrite = v2HistoryRead ^ 1u;
+    const bool v2ShapeValid = scene.skyTextureId != 0 && scene.skyTextureId != FW_INVALID_TEXTURE;
+    const bool useRdr2V2 = scene.cloud.enabled != 0 && scene.cloud.variant == 2 &&
+                           rdr2V2CloudPipeline_ != VK_NULL_HANDLE &&
+                           rdr2V2TemporalPipeline_ != VK_NULL_HANDLE &&
+                           rdr2V2CompositePipeline_ != VK_NULL_HANDLE &&
+                           v2TemporalSets_[v2Slot] != VK_NULL_HANDLE &&
+                           v2CompositeSets_[v2Slot] != VK_NULL_HANDLE &&
+                           v2RawTargets_[v2Slot].image != VK_NULL_HANDLE &&
+                           v2RawTargets_[v2Slot].view != VK_NULL_HANDLE &&
+                           v2AccumTargets_[v2Slot][0].image != VK_NULL_HANDLE &&
+                           v2AccumTargets_[v2Slot][1].image != VK_NULL_HANDLE &&
+                           v2AccumTargets_[v2Slot][0].view != VK_NULL_HANDLE &&
+                           v2AccumTargets_[v2Slot][1].view != VK_NULL_HANDLE && v2ShapeValid &&
+                           halfCloudExtent_.width > 0 && halfCloudExtent_.height > 0;
+    bool v2CloudRendered = false;
+    if (useRdr2V2) {
+        const VkDescriptorSet shapeSet = textureCache_.descriptorSet(scene.skyTextureId);
+        if (shapeSet != VK_NULL_HANDLE) {
+            // Point this slot's temporal/composite sets at the raw target, the
+            // history accumulator and the output accumulator for this frame.
+            // The slot's previous frame fence has already completed, so host
+            // descriptor updates here cannot race an in-flight submission.
+            updateV2DescriptorsForSlot(v2Slot);
+
+            VkImage rawImage = v2RawTargets_[v2Slot].image;
+            VkImage accumWriteImage = v2AccumTargets_[v2Slot][v2HistoryWrite].image;
+
+            VkImageMemoryBarrier rawToAttachment = {};
+            rawToAttachment.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            rawToAttachment.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            rawToAttachment.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            rawToAttachment.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            rawToAttachment.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            rawToAttachment.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            rawToAttachment.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            rawToAttachment.image = rawImage;
+            rawToAttachment.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdPipelineBarrier(frame.commandBuffer, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                                 &rawToAttachment);
+
+            VkRenderingAttachmentInfo rawColor = {};
+            rawColor.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            rawColor.imageView = v2RawTargets_[v2Slot].view;
+            rawColor.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            rawColor.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            rawColor.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            rawColor.clearValue.color.float32[3] = 1.0f;
+            VkRenderingInfo rawInfo = {};
+            rawInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+            rawInfo.renderArea = {{0, 0}, halfCloudExtent_};
+            rawInfo.layerCount = 1;
+            rawInfo.colorAttachmentCount = 1;
+            rawInfo.pColorAttachments = &rawColor;
+            vkCmdBeginRendering(frame.commandBuffer, &rawInfo);
+
+            VkViewport offscreenViewport = {};
+            offscreenViewport.x = 0.0f;
+            offscreenViewport.y = static_cast<float>(halfCloudExtent_.height);
+            offscreenViewport.width = static_cast<float>(halfCloudExtent_.width);
+            offscreenViewport.height = -static_cast<float>(halfCloudExtent_.height);
+            offscreenViewport.minDepth = 0.0f;
+            offscreenViewport.maxDepth = 1.0f;
+            vkCmdSetViewport(frame.commandBuffer, 0, 1, &offscreenViewport);
+            VkRect2D offscreenScissor = {{0, 0}, halfCloudExtent_};
+            vkCmdSetScissor(frame.commandBuffer, 0, 1, &offscreenScissor);
+            vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, rdr2V2CloudPipeline_);
+            vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1,
+                                    &frame.sceneSet, 0, nullptr);
+            vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 1, 1,
+                                    &shapeSet, 0, nullptr);
+            vkCmdDraw(frame.commandBuffer, 3, 1, 0, 0);
+            vkCmdEndRendering(frame.commandBuffer);
+
+            VkImageMemoryBarrier rawToSampled = rawToAttachment;
+            rawToSampled.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            rawToSampled.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            rawToSampled.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            rawToSampled.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            vkCmdPipelineBarrier(frame.commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                                 &rawToSampled);
+
+            VkImageMemoryBarrier accumToAttachment = rawToAttachment;
+            accumToAttachment.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            accumToAttachment.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            accumToAttachment.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            accumToAttachment.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            accumToAttachment.image = accumWriteImage;
+            vkCmdPipelineBarrier(frame.commandBuffer, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                                 &accumToAttachment);
+
+            VkRenderingAttachmentInfo temporalColor = {};
+            temporalColor.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            temporalColor.imageView = v2AccumTargets_[v2Slot][v2HistoryWrite].view;
+            temporalColor.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            temporalColor.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            temporalColor.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            temporalColor.clearValue.color.float32[3] = 1.0f;
+            VkRenderingInfo temporalInfo = {};
+            temporalInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+            temporalInfo.renderArea = {{0, 0}, halfCloudExtent_};
+            temporalInfo.layerCount = 1;
+            temporalInfo.colorAttachmentCount = 1;
+            temporalInfo.pColorAttachments = &temporalColor;
+            vkCmdBeginRendering(frame.commandBuffer, &temporalInfo);
+            vkCmdSetViewport(frame.commandBuffer, 0, 1, &offscreenViewport);
+            vkCmdSetScissor(frame.commandBuffer, 0, 1, &offscreenScissor);
+            vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, rdr2V2TemporalPipeline_);
+            vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1,
+                                    &v2TemporalSets_[v2Slot], 0, nullptr);
+            vkCmdDraw(frame.commandBuffer, 3, 1, 0, 0);
+            vkCmdEndRendering(frame.commandBuffer);
+
+            VkImageMemoryBarrier accumToSampled = accumToAttachment;
+            accumToSampled.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            accumToSampled.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            accumToSampled.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            accumToSampled.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            vkCmdPipelineBarrier(frame.commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                                 &accumToSampled);
+
+            v2HistoryIndex_[v2Slot] = v2HistoryWrite;
+            v2CloudRendered = true;
+        }
+    }
+
     VkImageMemoryBarrier toRender[3] = {};
     uint32_t renderBarrierCount = 0;
     auto addRenderBarrier = [&](VkImage image, VkImageAspectFlags aspect, VkAccessFlags destinationAccess) {
@@ -1642,7 +2075,12 @@ bool Renderer::recordCommands(FrameData& frame, uint32_t imageIndex, const std::
     // (variant 0 = cloud.frag, variant 1 = rdr2_clouds.frag full-res), or the
     // full-res bilateral composite of the half-resolution RDR2 cloud target.
     const uint32_t skyTexture = scene.skyTextureId;
-    if (halfCloudRendered) {
+    if (v2CloudRendered) {
+        vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, rdr2V2CompositePipeline_);
+        vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1,
+                                &v2CompositeSets_[v2Slot], 0, nullptr);
+        vkCmdDraw(frame.commandBuffer, 3, 1, 0, 0);
+    } else if (halfCloudRendered) {
         vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, cloudCompositePipeline_);
         vkCmdBindDescriptorSets(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1,
                                 &compositeSet_, 0, nullptr);
@@ -1650,7 +2088,8 @@ bool Renderer::recordCommands(FrameData& frame, uint32_t imageIndex, const std::
     } else {
         VkPipeline backgroundPipeline = VK_NULL_HANDLE;
         if (scene.cloud.enabled != 0) {
-            if (scene.cloud.variant == 1 && rdr2CloudSkyPipeline_ != VK_NULL_HANDLE) {
+            if ((scene.cloud.variant == 1 || scene.cloud.variant == 2) &&
+                rdr2CloudSkyPipeline_ != VK_NULL_HANDLE) {
                 backgroundPipeline = rdr2CloudSkyPipeline_;
             } else if (cloudSkyPipeline_ != VK_NULL_HANDLE) {
                 backgroundPipeline = cloudSkyPipeline_;
@@ -1844,6 +2283,10 @@ bool Renderer::recreateSwapchain() {
     destroyHalfCloudTarget();
     if (!createHalfCloudTarget()) {
         logging::warn("Half-resolution cloud target could not be recreated; falling back to full resolution.");
+    }
+    destroyV2CloudTargets();
+    if (!createV2CloudTargets()) {
+        logging::warn("RDR2 v2 temporal targets could not be recreated; v2 will fall back to v1.");
     }
 
     destroyRenderFinishedSemaphores();

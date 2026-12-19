@@ -47,6 +47,10 @@ struct SceneUniforms {
     alignas(16) float pbrGroundAmbient[4]; // rgb = bounce irradiance for PBR
     alignas(16) float pbrFog[4];           // x = mist height, y = thickness, z = strength
     alignas(16) float skyTint[4];          // rgb = sky pass tint (default white)
+    // --- ABI v6 / rdr2_clouds_v2 temporal state (appended, prefix unchanged) ---
+    alignas(16) float prevViewProj[16];       // previous frame matrices for this slot
+    alignas(16) float prevCameraPosition[4];  // previous camera position for this slot
+    alignas(16) float cloudV2[4];             // x blend, y history valid, z frame index, w debug view
 };
 
 class Renderer {
@@ -124,6 +128,17 @@ private:
                              bool targetHasDepth = true);
     bool createHalfCloudTarget();
     void destroyHalfCloudTarget();
+    struct CloudTarget {
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+    };
+    bool createV2CloudTargets();
+    void destroyV2CloudTargets();
+    void destroyCloudTarget(CloudTarget& target);
+    bool createCloudTarget(uint32_t width, uint32_t height, VkFormat format, CloudTarget& target);
+    void updateV2DescriptorSets();
+    void updateV2DescriptorsForSlot(uint32_t slot);
     bool createSkyViewLutTarget();
     void destroySkyViewLutTarget();
     void updateCompositeDescriptor();
@@ -163,6 +178,9 @@ private:
     VkPipeline rdr2CloudSkyPipeline_ = VK_NULL_HANDLE;
     VkPipeline rdr2CloudHalfPipeline_ = VK_NULL_HANDLE;
     VkPipeline cloudCompositePipeline_ = VK_NULL_HANDLE;
+    VkPipeline rdr2V2CloudPipeline_ = VK_NULL_HANDLE;
+    VkPipeline rdr2V2TemporalPipeline_ = VK_NULL_HANDLE;
+    VkPipeline rdr2V2CompositePipeline_ = VK_NULL_HANDLE;
     VkPipeline skyViewLutPipeline_ = VK_NULL_HANDLE;
     VkPipeline textPipeline_ = VK_NULL_HANDLE;
     VkFormat pipelineFormat_ = VK_FORMAT_UNDEFINED;
@@ -174,6 +192,21 @@ private:
     VkExtent2D halfCloudExtent_ = {0, 0};
     VkSampler halfCloudSampler_ = VK_NULL_HANDLE;
     VkDescriptorSet compositeSet_ = VK_NULL_HANDLE;  // sceneSetLayout_: b0 UBO, b1 half-res 2D texture
+
+    // RDR2 clouds v2 temporal resources, one set per frame-in-flight slot.
+    // Slot i reads history written two frames earlier by slot i, so the
+    // cross-slot history image is never read while another in-flight frame
+    // is writing it. Each slot owns a raw half-res target and a ping-pong
+    // pair of accumulated half-res targets.
+    CloudTarget v2RawTargets_[kFramesInFlight];
+    CloudTarget v2AccumTargets_[kFramesInFlight][2];
+    uint32_t v2HistoryIndex_[kFramesInFlight] = {};
+    bool v2HistoryValid_[kFramesInFlight] = {};
+    float v2PrevViewProj_[kFramesInFlight][16] = {};
+    float v2PrevCameraPosition_[kFramesInFlight][4] = {};
+    uint32_t v2FrameCounter_ = 0;
+    VkDescriptorSet v2TemporalSets_[kFramesInFlight] = {};   // b0 UBO, b1 raw, b2 history
+    VkDescriptorSet v2CompositeSets_[kFramesInFlight] = {};  // b0 UBO, b1 resolved
 
     // Dynamic Sky-View LUT (RGBA16F, re-rendered each frame from the static
     // atmosphere LUT atlas; bound to scene-set binding 2).

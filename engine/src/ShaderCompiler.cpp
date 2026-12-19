@@ -329,5 +329,7 @@ bool ShaderCompiler::isShaderExtension(const std::string& extension) {
 bool ShaderCompiler::isPipelineShader(const std::string& name) {
     return name == "scene.vert" || name == "scene.frag" || name == "sky.vert" || name == "sky.frag" ||
            name == "cloud.frag" || name == "rdr2_clouds.frag" || name == "cloud_composite.frag" ||
-           name == "sky_view_lut.frag" || name == "text.vert" || name == "text.frag";
+           name == "rdr2_clouds_v2.frag" || name == "rdr2_clouds_v2_temporal.frag" ||
+           name == "rdr2_clouds_v2_composite.frag" || name == "sky_view_lut.frag" || name == "text.vert" ||
+           name == "text.frag";
 }

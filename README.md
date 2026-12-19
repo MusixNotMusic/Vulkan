@@ -104,6 +104,18 @@
 - **性能**（动态双层天气模拟 + 物理 LUT 空气透视 + 解析棋盘抗锯齿 + 自适应分辨率）：Release、1280×800、GTX 1650、关闭 VSync、中画质（56×12）实测——地面 40 m（全分辨率）约 **82 FPS**、云底 1120 m 约 **142 FPS**、云中 3100 m 约 **156 FPS**、云顶 5500 m 约 **143 FPS**、高空 9200 m（半分辨率）约 **103 FPS**、暴雨积雨云预设约 **76 FPS**；`RC_HALF=0` 强制高空全分辨率约 42 FPS。
 - 截图：`docs/rdr2_clouds.png`（默认地面视角），`docs/showcase_rdr2_alt{0..4}_*.jpg`（5 个海拔），`docs/showcase_rdr2_dusk.jpg`、`docs/showcase_rdr2_storm.jpg`、`docs/showcase_rdr2_cloud_types.jpg`（4 种云型预设对比）。
 
+### RDR2 体积云 v2：时域重投影 + 半分辨率历史累积（`rdr2_clouds_v2`）
+
+v2 与 v1 并行共存，完整设计评审见 [`docs/rdr2_clouds_v2.md`](docs/rdr2_clouds_v2.md)。核心变化：
+
+- **帧序号驱动抖动 + 半分辨率时域解析**：`rdr2_clouds_v2.frag` 输出线性场景 HDR + 带符号距离键到每帧槽位 raw 目标；`rdr2_clouds_v2_temporal.frag` 使用 `prevViewProj` 重投影该槽位两帧前的历史（2 frames in flight 每槽位独立 raw + ping-pong 累积目标），做地面/天空与深度跳变拒绝、3×3 同表面邻域颜色钳制后按 `temporalBlend` 混合当前样本。
+- **曝光与 ACES 后移**：线性 HDR 累积后，`rdr2_clouds_v2_composite.frag` 做 4×4 地面感知 Catmull-Rom 全分辨率合成，再应用曝光与 ACES tone mapping；调试视图跳过色调映射。
+- **控制**：`B` 开关时域累积，`M` 循环新样本权重 `0.06/0.12/0.25/0.50`，`G` 循环调试视图（关闭 / 历史接受掩码 / 距离键）；海拔、天气、云型、画质、`R`、`O` 与 v1 一致。环境变量新增 `RC_TEMPORAL`、`RC_BLEND`、`RC_DEBUG`。
+- **画质步数**：因时域累积填补低步数采样噪声，v2 低/中/高默认主步进 × 光照步进为 `28×5 / 40×8 / 60×12`。
+- **远距离/高海拔持续可见（v2.1）**：晴空步进几何增长且不消耗主采样预算，云内使用 `steps + steps/2` 预算与入云 backtrack，可步进到地平线完整云壳；天气图 mip 上限 1.5、基础形状 mip 上限 2.5 + 远处覆盖率补偿，避免 LOD 把覆盖率峰值抹成零；动态地平线步进范围替代 420 km 硬截断；距离键扩展到 400 km（云上限 0.995、天空 1.0），远云不再被时域/合成误判为天空。
+- **高层卷云 + 更丰富细节**：新增 12–16 km 世界空间高层卷云/卷层云壳层（高于相机最大海拔，风场拉伸 3D 噪声、细丝侵蚀、低消光），从地面/云顶/高空都能看到层次；低层加入世界空间域扭曲、积雨云砧拉伸、细节 UV 扰动与更强侵蚀，天气 UV 加入世界空间扭曲以减轻 85 km 重复感。
+- **共存与回退**：v2 项目与 3 个新 shader 独立，`CloudSettings::variant == 2`；ABI 升级到 v6 并追加 `CloudSettings` 时域字段。v2 管线缺失时自动回退 v1 全屏管线，v1 文件与行为保持不变。
+
 ### 鲸鱼女孩 PBR 渲染演示（棋盘地面 + 动画骨架）
 - 模型来自开源仓库 [azwosile/DeepSeek-whale-girl-3D](https://github.com/azwosile/DeepSeek-whale-girl-3D)（CC BY-NC-SA 4.0，仅限非商用）：由 `FISH2_rig_r002.blend` 导出 8 个蒙皮子网格（151,217 三角形、63 根骨骼、每顶点 4 权重）与 `FISH2_posetest_jog` 动作的 228 帧（24 fps）采样，见 `tools/export_whale_girl_model.py`。
 - **标准光照（不做体积渲染）**：场景关闭体积云（`cloud.enabled = 0`，不加载 WDAS 云体积）；角色站在原点处 240 m × 240 m 的棋盘平面上，使用**普通平行光太阳**（`lightPosition` 位于相机 + 太阳方向 × 500 km）+ **半球环境光**（天空顶光 + 棋盘地面反弹光，随太阳仰角变暖）+ ACES 色调映射；背景为程序化 equirect 渐变天空（`sky.frag`，`skyTint` 随日落转暖），脚下有随风向偏移的柔和椭圆接触阴影，模型正常落地站立。
@@ -165,6 +177,7 @@
 .\dev.cmd -Project terrain_forest      # 地形森林
 .\dev.cmd -Project volumetric_clouds   # PBR 体积云
 .\dev.cmd -Project rdr2_clouds         # RDR2 云 + 物理大气（SIGGRAPH 2019 / EGSR 2020）
+.\dev.cmd -Project rdr2_clouds_v2      # RDR2 云 v2：时域重投影 + 半分辨率历史累积 + 调试视图
 .\dev.cmd -Project whale_girl          # 鲸鱼女孩 PBR 渲染演示（棋盘地面 + 动画骨架）
 ```
 
@@ -193,6 +206,7 @@ build/debug/bin/scene_template.dll
 build/debug/bin/terrain_forest.dll
 build/debug/bin/volumetric_clouds.dll
 build/debug/bin/rdr2_clouds.dll
+build/debug/bin/rdr2_clouds_v2.dll
 build/debug/bin/whale_girl.dll
 build/debug/bin/StandaloneDemo.exe
 build/debug/bin/shaders/
@@ -259,6 +273,9 @@ VulkanFramework.exe --project volumetric_clouds
 # RDR2 风格程序化体积云 + EGSR 2020 物理大气（2D 天气图 + 3D 噪声 + 透射/多次散射/天空视图 LUT + 棋盘地面 + 多海拔查看）
 VulkanFramework.exe --project rdr2_clouds
 
+# RDR2 风格体积云 v2（半分辨率时域重投影/历史累积 + 线性 HDR 累积 + 深度感知合成 + 调试视图）
+VulkanFramework.exe --project rdr2_clouds_v2
+
 # 鲸鱼女孩 PBR 渲染演示（棋盘地面 + 动画骨架）
 VulkanFramework.exe --project whale_girl
 
@@ -278,6 +295,7 @@ terrain_forest|Terrain Forest
 volumetric_clouds|Volumetric Clouds
 whale_girl|Whale Girl PBR Stage
 rdr2_clouds|Atmospheric Clouds (RDR2-Style)
+rdr2_clouds_v2|Atmospheric Clouds v2 (RDR2-Style, Temporal)
 ```
 
 第一项是默认项目。项目 DLL 与 runner 放在同一目录，通过 `--project <id>` 加载；也可以 `--app <path>` 直接指定 DLL。
@@ -532,6 +550,7 @@ x -4..4 km、y 0.7..6.14 km、z -4.912..4.912 km；默认相机距云约 9.4 km�
 │  ├─ terrain_forest/        # 程序化地形 + 森林场景 DLL
 │  ├─ volumetric_clouds/     # PBR 体积云场景 DLL
 │  ├─ rdr2_clouds/           # RDR2 风格程序化体积云 + 双层天气模拟 + EGSR 2020 物理大气场景 DLL（src/App.cpp、src/WeatherSimulation.{h,cpp}）
+│  ├─ rdr2_clouds_v2/        # RDR2 体积云 v2：时域重投影 + 半分辨率历史累积 + 线性 HDR 合成 + 调试视图场景 DLL
 │  ├─ whale_girl/            # 鲸鱼女孩 PBR 棋盘舞台 + 动画骨架场景 DLL
 │  └─ standalone_demo/       # 独立 exe（内置 AppEntryPoints）
 ├─ cmake/
@@ -545,6 +564,9 @@ x -4..4 km、y 0.7..6.14 km、z -4.912..4.912 km；默认相机距云约 9.4 km�
 │  ├─ sky_view_lut.frag          # 动态物理 Sky-View LUT（192×108 RGBA16F，Rayleigh/Mie/臭氧散射 + 噪声遮挡/透射率）
 │  ├─ atmosphere_common.glsl     # 共享大气参数/介质/相位函数/LUT 参数化（Hillaire 2020）
 │  ├─ cloud_composite.frag       # 半分辨率云目标的全分辨率地面感知 Catmull-Rom 双三次上采样合成（带符号距离键 alpha）
+│  ├─ rdr2_clouds_v2.frag        # RDR2 体积云 v2 原始半分辨率 pass：帧序号抖动 + 线性 HDR + 距离键输出
+│  ├─ rdr2_clouds_v2_temporal.frag # v2 时域解析：重投影、历史拒绝、3×3 邻域钳制、累积混合、调试视图
+│  ├─ rdr2_clouds_v2_composite.frag # v2 全分辨率合成：Catmull-Rom 上采样 + 曝光/ACES（调试模式旁路）
 │  └─ text.vert / text.frag      # 文字 billboard
 ├─ assets/textures/          # 2K 行星纹理 + 草地纹理 + 程序化天空 + ATTRIBUTION.md
 ├─ assets/disney_cloud/      # WDAS 云密度三维纹理（.r8v）+ ATTRIBUTION.md
