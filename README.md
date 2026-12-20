@@ -28,6 +28,20 @@
 
 ![whale girl](docs/whale_girl.png)
 
+![stanford dragon](docs/stanford_dragon.png)
+
+| BRDF 反射（不透明 GGX） | 逆光 BTDF 透射 | BSSRDF 次表面散射 |
+| --- | --- | --- |
+| ![stanford dragon BRDF](docs/stanford_dragon_brdf.png) | ![stanford dragon backlit](docs/stanford_dragon_backlit.png) | ![stanford dragon BSSRDF](docs/stanford_dragon_bssrdf.png) |
+
+![water pool](docs/water_pool.png)
+
+| BRDF only（反射） | BRDF + BTDF（折射） | 金色黄昏完整水体 |
+| --- | --- | --- |
+| ![water pool BRDF](docs/water_pool_brdf.png) | ![water pool combined](docs/water_pool_combined.png) | ![water pool golden](docs/water_pool_golden.png) |
+
+![water pool underwater](docs/water_pool_underwater.png)
+
 | 地球与月球 | 土星与环阴影 |
 | --- | --- |
 | ![earth](docs/earth.png) | ![saturn](docs/saturn.png) |
@@ -114,7 +128,33 @@ v2 与 v1 并行共存，完整设计评审见 [`docs/rdr2_clouds_v2.md`](docs/r
 - **画质步数**：因时域累积填补低步数采样噪声，v2 低/中/高默认主步进 × 光照步进为 `28×5 / 40×8 / 60×12`。
 - **远距离/高海拔持续可见（v2.1）**：晴空步进几何增长且不消耗主采样预算，云内使用 `steps + steps/2` 预算与入云 backtrack，可步进到地平线完整云壳；天气图 mip 上限 1.5、基础形状 mip 上限 2.5 + 远处覆盖率补偿，避免 LOD 把覆盖率峰值抹成零；动态地平线步进范围替代 420 km 硬截断；距离键扩展到 400 km（云上限 0.995、天空 1.0），远云不再被时域/合成误判为天空。
 - **高层卷云 + 更丰富细节**：新增 12–16 km 世界空间高层卷云/卷层云壳层（高于相机最大海拔，风场拉伸 3D 噪声、细丝侵蚀、低消光），从地面/云顶/高空都能看到层次；低层加入世界空间域扭曲、积雨云砧拉伸、细节 UV 扰动与更强侵蚀，天气 UV 加入世界空间扭曲以减轻 85 km 重复感。
-- **共存与回退**：v2 项目与 3 个新 shader 独立，`CloudSettings::variant == 2`；ABI 升级到 v6 并追加 `CloudSettings` 时域字段。v2 管线缺失时自动回退 v1 全屏管线，v1 文件与行为保持不变。
+- **共存与回退**：v2 项目与 3 个新 shader 独立，`CloudSettings::variant == 2`；当时升级到 ABI v6 并追加 `CloudSettings` 时域字段（当前 ABI 已因透射 PBR 升至 v7）。v2 管线缺失时自动回退 v1 全屏管线，v1 文件与行为保持不变。
+
+### 斯坦福龙 PBR：BRDF 反射 + BTDF 透射 + BSSRDF 次表面散射（`stanford_dragon`）
+
+新增 `stanford_dragon` 场景，用斯坦福龙展示 PBR 中的 **BRDF（GGX 反射）**、**BTDF（折射透射）** 与 **BSSRDF（次表面散射）**，完整说明见 [`docs/stanford_dragon.md`](docs/stanford_dragon.md)：
+
+- **模型与资源**：来自 Khronos glTF Sample Assets 的 `DragonAttenuation`（Stanford Graphics Library + CC0），由 `tools/import_stanford_dragon.py` 离线转换为 `assets/stanford_dragon/dragon.model`（76,809 顶点 / 91,216 三角形，`DRG1` 格式）与 `dragon_base.png`（RGB 暖白瓷质表面反照率，A 通道为厚度贴图）、`dragon_aux.png`；同时程序化生成棋盘舞台地面、棚拍 equirect 天空与柔和接触阴影。署名与修改说明见 `assets/stanford_dragon/ATTRIBUTION.md`。
+- **引擎 BRDF/BTDF/BSSRDF 材质（ABI v7）**：`MeshDraw` / `ScenePushConstants` 新增 `transmission`、`ior`、`thicknessScale`、`attenuationDistance`、`dispersion`、`transmissionRoughness`；新增材质标志 `MATERIAL_PBR_TRANSMISSIVE`（透射型 PBR）、`MATERIAL_PBR_BTDF_ONLY`（仅输出透射项）与 `MATERIAL_PBR_BSSRDF`（次表面散射）。对透射/次表面材质，基础贴图 RGB 为表面反照率、A 为厚度贴图，`roughness` 为标量；透射材质 `baseColor.rgb` 为体积衰减颜色，BSSRDF 材质 `baseColor.rgb` 为散射颜色、`transmission` 为散射强度。
+- **BSSRDF 次表面散射近似**：`MATERIAL_PBR_BSSRDF` 替换标准漫反射——使用 wrapped multi-scattering 漫射让光照绕过明暗交界线；按厚度贴图做波长相关 Beer-Lambert 吸收（薄处更亮、厚处更深色），叠加多重散射反照率增益；背光/前向透射项按 `max(dot(-N, L), 0)` 与视角对齐产生次表面透亮边缘；介电 Fresnel `(1 - F)` 控制进入体积的能量，GGX 表面高光/环境反射仍保留。`S` 键进入 BSSRDF 模式，`DRG_MODE=3` 可脚本切换。
+- **BRDF 分支**：Cook-Torrance GGX 法线分布 + Smith 几何项 + Schlick Fresnel，直接光与舞台环境反射。
+- **BTDF 分支**：`refract()` 计算入射介质折射（全反射回退反射方向）；R/G/B 按 `ior * (1 ± dispersion)` 分别折射实现色散；折射方向按 `roughness * transmissionRoughness` 向入射方向混合实现磨砂模糊透射；体积消光 `sigma = -log(attenuationColor) / attenuationDistance`，按 `exp(-sigma * thicknessMap * thicknessScale)` 做 Beer-Lambert 厚度衰减；Fresnel `(1 - F)` 能量分配到透射，并加入近似逆光直接体积透射。
+- **舞台环境**：`scene.frag` 程序化棚拍天空/柔光箱 + 解析 `y=0` 棋盘地面求交，折射与反射中可看到真实扭曲的地面/天空与色散边缘；无云的不透明 PBR 场景仍走原 BRDF 管线不受影响。
+- **控制**：`1` BRDF only（不透明瓷白龙）/ `2` BTDF only（仅透射）/ `3` BRDF + BTDF（琥珀玻璃，默认）/ `S` BSSRDF 次表面散射（蜡质/玉石扩散发光）；`4`–`7` 材质预设 琥珀玻璃 / 澄澈水晶 / 霜玉 / 寒冰；`T` 光照预设 柔光棚拍 / 逆光透射 / 冷调侧光；方向键调整太阳，`[` `]` 曝光，拖拽环绕，滚轮缩放，`O` 自动环绕，`R` 重置。调试环境变量：`DRG_MODE(0..3)/DRG_PRESET/DRG_LIGHT/DRG_YAW/DRG_PITCH/DRG_DIST/DRG_EXPO`。
+- 截图：`docs/stanford_dragon.png`（BRDF+BTDF 琥珀玻璃）、`docs/stanford_dragon_brdf.png`（BRDF only）、`docs/stanford_dragon_backlit.png`（逆光透射）、`docs/stanford_dragon_bssrdf.png`（BSSRDF 次表面散射）。
+
+### 泳池水体 PBR：BRDF 反射 + BTDF 折射 + BSSRDF 体积散射（`water_pool`）
+
+新增 `water_pool` 场景：8×5 m 石材甲板泳池，完整说明见 [`docs/water_pool.md`](docs/water_pool.md)：
+
+- **场景**：石材甲板开口 8×5 m、略小开口悬挑遮缝、平铺凸起压顶环、水面 `y=-0.10 m`、池底 `y=-1.50 m`；程序化 CC0 石材甲板纹理（`deck_base.png` / `deck_aux.png`）与户外蓝天太阳光晕 equirect 天空（`pool_sky.png`）由 `tools/generate_water_pool_assets.py` 生成，见 `assets/water_pool/ATTRIBUTION.md`。
+- **新材质标志 `MATERIAL_PBR_WATER_POOL`**（`scene.frag` 的 `shadePoolWater()`，复用 ABI v7 字段）：水面为单个水平 quad，池底/池壁/马赛克/焦散由着色器解析计算；`baseColor.a` = BTDF 权重、`specular` = BRDF 权重、`transmission` = BSSRDF 权重、`baseColor.rgb` = 水体吸收/散射颜色、`attenuationDistance` = 可见吸收距离、`ior` = 1.333、`roughness` = 水面高光粗糙度。
+- **BRDF**：5 组解析正弦波生成动画波面法线；GGX D/G + Schlick Fresnel + 太阳直接高光；`poolSkyEnvironment()` 反射蓝天/地平线/太阳光晕（与 `pool_sky.png` 对应）。
+- **BTDF**：`refract()` Snell 折射进入水体；`tracePoolInterior()` 解析求交池底与四壁；0.25 m 马赛克蓝/青/白拼花瓷砖 + 填缝；`poolCaustics()` 动态焦散光网；太阳穿水与视线路径用 `sigma = -log(waterColor) / attenuationDistance` 做 Beer-Lambert 光谱吸收。
+- **BSSRDF**：参与介质多重散射近似——路径/深度相关的散射不透明度 `1 - exp(-sigmaAvg * path * 0.9)`、散射相位、环境+太阳散射光与青绿色 `inScatter`，产生水体内部柔和透亮体积辉光并柔化深处瓷砖对比。
+- **自由视角可穿越水面（`U` 键）**：在岸上环绕与自由相机之间切换；自由相机可抬升穿过水面游出、再下潜进入水中，水下/水上着色按 `cameraPosition.y < POOL_WATER_Y` 自动切换。`App.cpp` 额外绘制水下瓷砖池壁/池底网格（`MATERIAL_PBR_POOL_TILES`，从水上被不透明水面遮挡）；水下水面着色为精确内部菲涅尔 + Snell 窗口（`refract(rd,-N,ior)` 射向外部蓝天/太阳，超过临界角全反射成像池内景）+ 相机到水面路径吸收/BSSRDF 内散射。`W`/`S` 沿视线方向（抬头 + W 直接游出水面）、`A`/`D` 平移、`Q`/`E` 升降、`Shift` 加速、鼠标拖拽环视、滚轮推拉；甲板高度以下自动限制在池内防穿墙，以上可飞到泳池上方/周边观察。
+- **控制**：`1` BRDF only / `2` BTDF only / `3` BRDF + BTDF / `S` BRDF + BTDF + BSSRDF（默认完整）；`U` 进入/离开可穿越水面的自由视角；`T` 光照预设 晴日午后 / 金色黄昏 / 湛蓝晴空；方向键调整太阳，`[` `]` 曝光，`Space` 暂停波浪/焦散，拖拽环绕，滚轮缩放，`O` 自动环绕，`R` 重置。环境变量 `WP_MODE(0..3)/WP_LIGHT/WP_YAW/WP_PITCH/WP_DIST/WP_EXPO/WP_TIME/WP_PAUSE/WP_FREECAM(或WP_UNDERWATER)/WP_UYAW/WP_UPITCH/WP_UPOSX/WP_UPOSY/WP_UPOSZ`。
+- 截图：`docs/water_pool.png`（完整 BSSRDF）、`docs/water_pool_brdf.png`（BRDF only）、`docs/water_pool_combined.png`（BRDF+BTDF）、`docs/water_pool_golden.png`（金色黄昏）、`docs/water_pool_underwater.png`（水下视角看外部世界）。
 
 ### 鲸鱼女孩 PBR 渲染演示（棋盘地面 + 动画骨架）
 - 模型来自开源仓库 [azwosile/DeepSeek-whale-girl-3D](https://github.com/azwosile/DeepSeek-whale-girl-3D)（CC BY-NC-SA 4.0，仅限非商用）：由 `FISH2_rig_r002.blend` 导出 8 个蒙皮子网格（151,217 三角形、63 根骨骼、每顶点 4 权重）与 `FISH2_posetest_jog` 动作的 228 帧（24 fps）采样，见 `tools/export_whale_girl_model.py`。
@@ -147,7 +187,7 @@ v2 与 v1 并行共存，完整设计评审见 [`docs/rdr2_clouds_v2.md`](docs/r
 - Shader 运行时 `glslc` 编译；错误保留上一个可用管线。
 - **混合架构**：
   - `engine_core` 静态库：窗口、Vulkan、纹理、文字、渲染、热重载。
-  - 场景项目编译为独立 DLL（`solar_system.dll`、`scene_template.dll`、`terrain_forest.dll`、`volumetric_clouds.dll`、`rdr2_clouds.dll`、`whale_girl.dll`），由统一 runner 通过 `--project` 选择并热重载。
+  - 场景项目编译为独立 DLL（`solar_system.dll`、`scene_template.dll`、`terrain_forest.dll`、`volumetric_clouds.dll`、`rdr2_clouds.dll`、`rdr2_clouds_v2.dll`、`whale_girl.dll`、`stanford_dragon.dll`、`water_pool.dll`），由统一 runner 通过 `--project` 选择并热重载。
   - 独立 exe 项目（`StandaloneDemo.exe`）通过公共 `AppEntryPoints` 内建场景，链接 `engine_core`，不走 DLL。
 - 新项目只需增加源码和 manifest 条目，不需要改引擎。
 - Debug 默认启用 Khronos validation。
@@ -179,6 +219,8 @@ v2 与 v1 并行共存，完整设计评审见 [`docs/rdr2_clouds_v2.md`](docs/r
 .\dev.cmd -Project rdr2_clouds         # RDR2 云 + 物理大气（SIGGRAPH 2019 / EGSR 2020）
 .\dev.cmd -Project rdr2_clouds_v2      # RDR2 云 v2：时域重投影 + 半分辨率历史累积 + 调试视图
 .\dev.cmd -Project whale_girl          # 鲸鱼女孩 PBR 渲染演示（棋盘地面 + 动画骨架）
+.\dev.cmd -Project stanford_dragon     # 斯坦福龙 PBR：BRDF 反射 + BTDF 透射/折射/体积衰减/色散
+.\dev.cmd -Project water_pool          # 泳池水体 PBR：BRDF 反射 + BTDF 折射/焦散/吸收 + BSSRDF 体积散射
 ```
 
 `dev.cmd` 会：
@@ -208,6 +250,8 @@ build/debug/bin/volumetric_clouds.dll
 build/debug/bin/rdr2_clouds.dll
 build/debug/bin/rdr2_clouds_v2.dll
 build/debug/bin/whale_girl.dll
+build/debug/bin/stanford_dragon.dll
+build/debug/bin/water_pool.dll
 build/debug/bin/StandaloneDemo.exe
 build/debug/bin/shaders/
 build/debug/bin/assets/textures/
@@ -279,6 +323,12 @@ VulkanFramework.exe --project rdr2_clouds_v2
 # 鲸鱼女孩 PBR 渲染演示（棋盘地面 + 动画骨架）
 VulkanFramework.exe --project whale_girl
 
+# 斯坦福龙 PBR：BRDF 反射 + BTDF 折射透射 / 体积衰减 / 色散（1/2/3 切换反射/透射/组合）
+VulkanFramework.exe --project stanford_dragon
+
+# 泳池水体 PBR：BRDF 反射 + BTDF 折射/焦散/吸收 + BSSRDF 体积散射
+VulkanFramework.exe --project water_pool
+
 # 独立 exe 项目（内置场景，不加载 DLL）
 StandaloneDemo.exe
 
@@ -296,6 +346,8 @@ volumetric_clouds|Volumetric Clouds
 whale_girl|Whale Girl PBR Stage
 rdr2_clouds|Atmospheric Clouds (RDR2-Style)
 rdr2_clouds_v2|Atmospheric Clouds v2 (RDR2-Style, Temporal)
+stanford_dragon|Stanford Dragon BRDF/BTDF PBR
+water_pool|Water Pool BRDF/BTDF/BSSRDF PBR
 ```
 
 第一项是默认项目。项目 DLL 与 runner 放在同一目录，通过 `--project <id>` 加载；也可以 `--app <path>` 直接指定 DLL。
@@ -551,13 +603,15 @@ x -4..4 km、y 0.7..6.14 km、z -4.912..4.912 km；默认相机距云约 9.4 km�
 │  ├─ volumetric_clouds/     # PBR 体积云场景 DLL
 │  ├─ rdr2_clouds/           # RDR2 风格程序化体积云 + 双层天气模拟 + EGSR 2020 物理大气场景 DLL（src/App.cpp、src/WeatherSimulation.{h,cpp}）
 │  ├─ rdr2_clouds_v2/        # RDR2 体积云 v2：时域重投影 + 半分辨率历史累积 + 线性 HDR 合成 + 调试视图场景 DLL
+│  ├─ stanford_dragon/       # 斯坦福龙 PBR：BRDF 反射 + BTDF 折射/厚度衰减/色散场景 DLL
+│  ├─ water_pool/            # 泳池水体 PBR：BRDF 反射 + BTDF 折射/焦散/吸收 + BSSRDF 体积散射场景 DLL
 │  ├─ whale_girl/            # 鲸鱼女孩 PBR 棋盘舞台 + 动画骨架场景 DLL
 │  └─ standalone_demo/       # 独立 exe（内置 AppEntryPoints）
 ├─ cmake/
 │  ├─ ProjectHelpers.cmake   # fw_add_scene_project / fw_stage_runtime
 │  └─ ProjectRegistry.h.in   # 生成项目注册头文件
 ├─ shaders/
-│  ├─ scene.vert / scene.frag    # 行星、环、轨道、光照、阴影、ACES；GGX PBR + 法线贴图 + 云密度/云海雾气融合
+│  ├─ scene.vert / scene.frag    # 行星、环、轨道、光照、阴影、ACES；GGX PBR + 法线贴图 + 云密度/云海雾气融合；ABI v7 透射材质 BRDF+BTDF（折射/色散/Beer-Lambert 厚度衰减/棚拍环境与地面追踪）
 │  ├─ sky.vert / sky.frag        # 星空/天空纹理 + 太阳辉光 + 可调 skyTint 色调
 │  ├─ cloud.frag                 # WDAS 体积云：3D 纹理采样、Beer-Lambert、HG 相位、太阳步进、深蓝天空背景
 │  ├─ rdr2_clouds.frag           # RDR2 风格程序化体积云 + 物理大气：动态模拟天气图 + 云型高度梯度 + 3D 噪声 + 球壳云层 + 棋盘地面 + 物理 LUT 空气透视 + 透射率/天空视图/多次散射 LUT（半分辨率输出距离键 alpha）
@@ -572,6 +626,8 @@ x -4..4 km、y 0.7..6.14 km、z -4.912..4.912 km；默认相机距云约 9.4 km�
 ├─ assets/disney_cloud/      # WDAS 云密度三维纹理（.r8v）+ ATTRIBUTION.md
 ├─ assets/rdr2_clouds/       # 程序化云与大气资源：shape_noise.v4d (128³ RGBA)、detail_noise.v4d (64³ RGBA)、atmosphere_lut.h2d (512×64 RGBA16F)；weather.png / weather_preview.jpg 为静态参考基线（运行时不加载，天气图由 WeatherSimulation 动态生成）
 ├─ assets/whale_girl/        # 鲸鱼女孩蒙皮模型 fish2.model + PBR 贴图对 + 棋盘/天空/阴影程序化资源 + ATTRIBUTION.md
+├─ assets/stanford_dragon/   # 斯坦福龙 dragon.model (DRG1) + 厚度贴图/表面贴图 + 棋盘/天空/阴影程序化资源 + ATTRIBUTION.md
+├─ assets/water_pool/        # 泳池石材甲板贴图 + equirect 户外天空程序化资源 + ATTRIBUTION.md
 ├─ tools/
 │  ├─ build.ps1 / dev.ps1     # dev.ps1 支持 -Project
 │  ├─ vs-env.ps1
@@ -582,6 +638,8 @@ x -4..4 km、y 0.7..6.14 km、z -4.912..4.912 km；默认相机距云约 9.4 km�
 │  ├─ export_whale_girl_model.py    # Blender 导出 FISH2_rig_r002 → fish2.model
 │  ├─ pack_whale_girl_textures.py   # Tripo/FISH2 PBR 贴图 → base/aux 打包
 │  ├─ generate_whale_girl_backdrop.py # 棋盘底/法线/接触阴影/渐变天空 → PNG
+│  ├─ import_stanford_dragon.py       # Khronos DragonAttenuation GLB → DRG1 模型 + 厚度贴图/舞台资源
+│  ├─ generate_water_pool_assets.py   # 泳池石材甲板贴图 + equirect 户外天空 → PNG
 │  ├─ generate_rdr2_cloud_assets.py   # 128³ Perlin-Worley 形状 + 64³ Worley 细节 → v4d（并生成静态天气图参考 weather.png）
 │  ├─ generate_atmosphere_luts.py     # EGSR 2020 Earth 大气透射率 / 多次散射 LUT → atmosphere_lut.h2d
 │  └─ package_release.ps1     # 多项目发布包

@@ -13,7 +13,12 @@ layout(push_constant) uniform PushConstants {
     float emissive;
     float roughness;
     float metallic;
-    float padding;
+    float transmission;
+    float ior;
+    float thicknessScale;
+    float attenuationDistance;
+    float dispersion;
+    float transmissionRoughness;
 } pc;
 
 layout(set = 0, binding = 0) uniform Scene {

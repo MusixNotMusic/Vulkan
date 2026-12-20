@@ -22,9 +22,14 @@ struct ScenePushConstants {
     float emissive;
     float roughness;
     float metallic;
-    float padding;
+    float transmission;
+    float ior;
+    float thicknessScale;
+    float attenuationDistance;
+    float dispersion;
+    float transmissionRoughness;
 };
-static_assert(sizeof(ScenePushConstants) == 104, "scene push constant layout changed");
+static_assert(sizeof(ScenePushConstants) == 124, "scene push constant layout changed");
 
 // std140 scene uniform block shared by scene.vert/frag and sky.frag.
 struct SceneUniforms {

@@ -17,7 +17,7 @@
 
 #include <cstdint>
 
-inline constexpr uint32_t FW_APP_ABI_VERSION = 6;
+inline constexpr uint32_t FW_APP_ABI_VERSION = 7;
 inline constexpr uint32_t FW_MAX_MESHES_PER_FRAME = 64;
 inline constexpr uint32_t FW_MAX_LABELS_PER_FRAME = 32;
 inline constexpr uint32_t FW_MAX_OVERLAYS_PER_FRAME = 12;
@@ -56,6 +56,45 @@ enum MaterialFlags : uint32_t {
     // Screen-space overlay (depth test and depth write disabled, alpha blend)
     // drawn after all other scene geometry, e.g. for skeleton visualisation.
     MATERIAL_OVERLAY = 1u << 6,
+    // Dielectric PBR transmission (BTDF) material. Combined with MATERIAL_PBR:
+    // mesh texture binding 0 RGB = surface albedo (sRGB), A = thickness map
+    // (linear, 0..1) instead of roughness; mesh.roughness is a scalar. Binding 1
+    // RGB = tangent normal, A = metallic. baseColor.rgb = volume attenuation
+    // color, baseColor.a = global transmission multiplier. The shader computes
+    // a GGX BRDF reflection lobe plus a refractive GGX/BTDF transmission lobe
+    // with Fresnel split, roughness-blurred refraction, chromatic dispersion and
+    // Beer-Lambert volume attenuation over thickness * thicknessScale.
+    MATERIAL_PBR_TRANSMISSIVE = 1u << 7,
+    // Optional modifier for MATERIAL_PBR_TRANSMISSIVE: output only the
+    // transmitted BTDF term (no BRDF reflection/diffuse), useful to inspect the
+    // transmission lobe in isolation.
+    MATERIAL_PBR_BTDF_ONLY = 1u << 8,
+    // Subsurface scattering (BSSRDF) material, combined with MATERIAL_PBR.
+    // Reuses the transmissive material inputs: texture RGB = surface albedo,
+    // A = thickness map; roughness scalar; baseColor.rgb = subsurface scattering
+    // color; transmission = subsurface scattering strength; attenuationDistance
+    // = diffusion/absorption length; thicknessScale scales the thickness map;
+    // ior drives dielectric Fresnel energy split. The shader replaces the
+    // standard diffuse BRDF with wrapped multi-scattering diffusion plus
+    // thickness-modulated forward/back translucency (BSSRDF approximation).
+    MATERIAL_PBR_BSSRDF = 1u << 9,
+    // Procedural water pool surface (combined with MATERIAL_PBR, opaque depth
+    // surface; interior is ray-traced analytically in scene.frag):
+    //   baseColor.rgb = water absorption/scattering tint
+    //   baseColor.a   = BTDF refraction weight (0/1)
+    //   specular      = BRDF surface reflection weight (0/1)
+    //   transmission  = BSSRDF volume scattering weight (0/1)
+    //   roughness     = water specular roughness
+    //   ior           = water index of refraction (1.333)
+    //   attenuationDistance = water visible absorption depth in metres
+    MATERIAL_PBR_WATER_POOL = 1u << 10,
+    // Underwater pool wall/floor tiles drawn with MATERIAL_PBR (analytic mosaic
+    // tiles, caustics, camera-path water absorption + optional BSSRDF in-scatter
+    // in scene.frag; hidden behind the opaque water surface from above, visible
+    // when the camera enters the water). Reuses the water pool fields:
+    //   baseColor.rgb = water absorption tint, transmission = BSSRDF weight,
+    //   attenuationDistance = absorption depth.
+    MATERIAL_PBR_POOL_TILES = 1u << 11,
 };
 
 // Interleaved vertex, matching the scene pipeline in engine/src/Renderer.cpp.
@@ -105,6 +144,18 @@ struct MeshDraw {
     // Multiplier on the packed metallic channel for MATERIAL_PBR (set 1.0 to
     // use the texture value as-is). Ignored by the legacy shading path.
     float metallic = 0.0f;
+    // --- ABI v7: PBR transmission / BTDF parameters -------------------------
+    // Used by MATERIAL_PBR_TRANSMISSIVE. For that material:
+    //   baseColor.rgb = volume attenuation color (at attenuationDistance)
+    //   texture RGB   = surface albedo (sRGB), texture A = thickness map
+    //   roughness     = scalar roughness (texture alpha is the thickness map)
+    //   transmission  = global transmission multiplier (0 = opaque BRDF only)
+    float transmission = 1.0f;
+    float ior = 1.5f;
+    float thicknessScale = 1.0f;       // metres at thickness map = 1
+    float attenuationDistance = 1.0f;  // metres at attenuationColor
+    float dispersion = 0.0f;           // chromatic dispersion strength (0..0.1)
+    float transmissionRoughness = 0.0f; // 0 = sharp refraction, 1 = frosted
     // Analytic sun shadow caster. Set radius to 0 to disable.
     float shadowCenter[3] = {0.0f, 0.0f, 0.0f};
     float shadowRadius = 0.0f;

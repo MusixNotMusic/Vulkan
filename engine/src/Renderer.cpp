@@ -1507,6 +1507,12 @@ bool Renderer::uploadScene(const fw::FrameOutput& scene, FrameData& frame, std::
         draw.pushConstants.emissive = mesh.emissive;
         draw.pushConstants.roughness = mesh.roughness;
         draw.pushConstants.metallic = mesh.metallic;
+        draw.pushConstants.transmission = mesh.transmission;
+        draw.pushConstants.ior = mesh.ior;
+        draw.pushConstants.thicknessScale = mesh.thicknessScale;
+        draw.pushConstants.attenuationDistance = mesh.attenuationDistance;
+        draw.pushConstants.dispersion = mesh.dispersion;
+        draw.pushConstants.transmissionRoughness = mesh.transmissionRoughness;
 
         if (draw.overlay) {
             overlayDraws.push_back(draw);
