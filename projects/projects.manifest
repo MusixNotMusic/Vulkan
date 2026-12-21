@@ -12,3 +12,4 @@ rdr2_clouds|Atmospheric Clouds (RDR2-Style)
 rdr2_clouds_v2|Atmospheric Clouds v2 (RDR2-Style, Temporal)
 stanford_dragon|Stanford Dragon BRDF/BTDF PBR
 water_pool|Water Pool BRDF/BTDF/BSSRDF PBR
+glass_cup|DSDF Glass Cup (Dirac Delta BRDF/BTDF)

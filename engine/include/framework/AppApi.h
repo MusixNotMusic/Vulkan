@@ -95,6 +95,23 @@ enum MaterialFlags : uint32_t {
     //   baseColor.rgb = water absorption tint, transmission = BSSRDF weight,
     //   attenuationDistance = absorption depth.
     MATERIAL_PBR_POOL_TILES = 1u << 11,
+    // Procedural DSDF (Dirac-delta scattering distribution) glass cup with
+    // water on a table, traced by a camera-facing full-screen quad in
+    // scene.frag (gcShadeGlassCupScene). Every dielectric boundary contributes
+    // a delta reflection (BRDF) and/or delta refraction (BTDF) lobe weighted
+    // by exact Fresnel, with total internal reflection, Beer-Lambert
+    // absorption, optional dispersion and iterative multi-interface paths.
+    // Field mapping:
+    //   textureId (set 1 binding 0) = equirect studio environment (sRGB)
+    //   aux texture (binding 1)     = table wood albedo (sRGB) + roughness alpha
+    //   baseColor.rgb = water absorption tint, baseColor.a = water fill 0..1
+    //   specular      = DSDF mode: 0 full, 1 delta-BRDF only, 2 delta-BTDF only
+    //   transmission  = water volume scattering weight (0..1)
+    //   ior           = glass index of refraction
+    //   thicknessScale = glass absorption density multiplier
+    //   attenuationDistance = water absorption distance (m)
+    //   dispersion    = RGB spectral dispersion strength (0..0.05)
+    MATERIAL_PBR_GLASS_DSDF = 1u << 12,
 };
 
 // Interleaved vertex, matching the scene pipeline in engine/src/Renderer.cpp.

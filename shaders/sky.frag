@@ -45,7 +45,17 @@ void main() {
 
     float longitude = atan(direction.z, direction.x) / (2.0 * PI) + 0.5;
     float latitude = acos(clamp(direction.y, -1.0, 1.0)) / PI;
-    vec3 stars = texture(uSky, vec2(longitude, latitude)).rgb;
+    // Analytic UV derivatives avoid the longitude wrap discontinuity at the
+    // equirect seam (which otherwise selects a coarse mip for one pixel column
+    // and leaves a thin diagonal line across the sky).
+    vec3 ddxDir = dFdx(direction);
+    vec3 ddyDir = dFdy(direction);
+    float horiz2 = max(direction.x * direction.x + direction.z * direction.z, 1.0e-6);
+    vec2 uvGradX = vec2((direction.x * ddxDir.z - direction.z * ddxDir.x) / (horiz2 * 2.0 * PI),
+                        -ddxDir.y / max(sqrt(max(1.0 - direction.y * direction.y, 1.0e-6)), 1.0e-4) / PI);
+    vec2 uvGradY = vec2((direction.x * ddyDir.z - direction.z * ddyDir.x) / (horiz2 * 2.0 * PI),
+                        -ddyDir.y / max(sqrt(max(1.0 - direction.y * direction.y, 1.0e-6)), 1.0e-4) / PI);
+    vec3 stars = textureGrad(uSky, vec2(longitude, latitude), uvGradX, uvGradY).rgb;
 
     vec3 sunDirection = normalize(scene.lightPosition.xyz - scene.cameraPosition.xyz);
     float sunCos = max(dot(direction, sunDirection), 0.0);

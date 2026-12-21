@@ -72,6 +72,7 @@ Copy-Item -Force (Join-Path $root 'docs/terrain_forest.png') $staging
 Copy-Item -Force (Join-Path $root 'docs/volumetric_clouds.png') $staging
 Copy-Item -Force (Join-Path $root 'docs/whale_girl.png') $staging
 Copy-Item -Force (Join-Path $root 'docs/rdr2_clouds.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/glass_cup.png') $staging
 
 # Runtime shader compiler (self-contained, no Vulkan SDK required).
 $glslc = $null

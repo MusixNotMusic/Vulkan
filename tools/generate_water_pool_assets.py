@@ -66,42 +66,30 @@ def build_deck():
 
 
 def build_sky():
+    # Pure gradient only: sky.frag adds the dynamic sun glow using the actual
+    # scene sun direction. (A baked fixed-direction sun here used to create a
+    # ghost sun and made the underwater Snell window disagree with the real
+    # sky when the camera crossed the water surface.)
     w, h = 512, 256
     img = Image.new("RGB", (w, h))
     px = img.load()
-    sun_dir = (0.42, 0.80, 0.43)
-    sl = math.sqrt(sum(c * c for c in sun_dir))
-    sun_dir = tuple(c / sl for c in sun_dir)
     for y in range(h):
         lat = (0.5 - (y + 0.5) / h) * math.pi
-        cl = math.cos(lat)
-        slat = math.sin(lat)
+        dy = math.sin(lat)
+        up = max(dy, 0.0)
+        # linear outdoor sky radiance, divided by sky.frag 1.35
+        zenith = (0.025, 0.09, 0.26)
+        horizon = (0.20, 0.32, 0.46)
+        t = up ** 0.52
+        lin = [horizon[i] + (zenith[i] - horizon[i]) * t for i in range(3)]
+        if dy < 0.0:
+            depth = min(1.0, -dy / 0.55)
+            floor_c = (0.04, 0.045, 0.055)
+            lin = [lin[i] + (floor_c[i] - lin[i]) * depth for i in range(3)]
+        # background sky texture is multiplied by 1.35 in sky.frag
+        color = tuple(srgb(c / 1.35) for c in lin)
         for x in range(w):
-            lon = ((x + 0.5) / w - 0.5) * 2.0 * math.pi
-            dx = math.sin(lon) * cl
-            dy = slat
-            dz = math.cos(lon) * cl
-            up = max(dy, 0.0)
-            # linear studio-free outdoor sky radiance, divided by sky.frag 1.35
-            zenith = (0.025, 0.09, 0.26)
-            horizon = (0.20, 0.32, 0.46)
-            t = up ** 0.52
-            lin = [horizon[i] + (zenith[i] - horizon[i]) * t for i in range(3)]
-            if dy < 0.0:
-                depth = min(1.0, -dy / 0.55)
-                floor_c = (0.04, 0.045, 0.055)
-                lin = [lin[i] + (floor_c[i] - lin[i]) * depth for i in range(3)]
-            sun_dot = max(0.0, dx * sun_dir[0] + dy * sun_dir[1] + dz * sun_dir[2])
-            warm = pow(sun_dot, 4.0) * 0.30 * max(0.0, 1.0 - up * 0.55)
-            lin[0] += (0.55 - lin[0]) * warm
-            lin[1] += (0.42 - lin[1]) * warm
-            lin[2] += (0.28 - lin[2]) * warm
-            glow = pow(sun_dot, 384.0) * 3.5 + pow(sun_dot, 24.0) * 0.35 + pow(sun_dot, 4.0) * 0.10
-            lin[0] += glow
-            lin[1] += glow * 0.95
-            lin[2] += glow * 0.85
-            # background sky texture is multiplied by 1.35 in sky.frag
-            px[x, y] = tuple(srgb(c / 1.35) for c in lin)
+            px[x, y] = color
     img.resize((1024, 512), Image.Resampling.BICUBIC).save(OUT / "pool_sky.png", optimize=True)
 
 

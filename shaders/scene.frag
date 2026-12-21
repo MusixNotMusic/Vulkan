@@ -64,6 +64,7 @@ const int MATERIAL_PBR_BTDF_ONLY = 256;
 const int MATERIAL_PBR_BSSRDF = 512;
 const int MATERIAL_PBR_WATER_POOL = 1024;
 const int MATERIAL_PBR_POOL_TILES = 2048;
+const int MATERIAL_PBR_GLASS_DSDF = 4096;
 
 const float PI = 3.14159265359;
 const float SUN_ENERGY = 12.5;
@@ -387,16 +388,21 @@ const float POOL_BOTTOM_Y = -1.50;
 const float POOL_TILE_SIZE = 0.25;
 
 vec3 poolSkyEnvironment(vec3 dir, vec3 sunDir) {
+    // Keep this in lock-step with sky.frag (and the generated pool_sky.png
+    // gradient) so the sky seen through the underwater Snell window matches
+    // the real sky background when the camera crosses the water surface.
     float up = clamp(dir.y, 0.0, 1.0);
     vec3 zenith = vec3(0.025, 0.09, 0.26);
     vec3 horizon = vec3(0.20, 0.32, 0.46);
     vec3 lin = mix(horizon, zenith, pow(up, 0.52));
+    if (dir.y < 0.0) {
+        float depth = min(1.0, -dir.y / 0.55);
+        lin = mix(lin, vec3(0.04, 0.045, 0.055), depth);
+    }
     float sunDot = max(dot(dir, sunDir), 0.0);
-    float warm = pow(sunDot, 4.0) * 0.30 * max(0.0, 1.0 - up * 0.55);
-    lin = mix(lin, vec3(0.55, 0.42, 0.28), warm);
-    lin += scene.lightColor.rgb * scene.lightPosition.w *
-           (pow(sunDot, 384.0) * 3.5 + pow(sunDot, 24.0) * 0.35 + pow(sunDot, 4.0) * 0.10);
-    return lin * scene.skyTint.rgb;
+    vec3 glow = scene.lightColor.rgb * scene.lightPosition.w *
+                (pow(sunDot, 900.0) * 1.15 + pow(sunDot, 64.0) * 0.055 + pow(sunDot, 8.0) * 0.012);
+    return (lin + glow) * scene.skyTint.rgb;
 }
 
 vec3 poolWaveNormal(vec2 p, float t) {
@@ -425,7 +431,12 @@ vec3 poolTileAlbedo(vec3 p, vec3 normal, out vec2 tileUv) {
     vec2 f = fract(tileUv / POOL_TILE_SIZE);
     float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
     float grout = 1.0 - smoothstep(0.045, 0.085, edge);
-    float h = hash13(vec3(cell, normal.x * 13.0 + normal.z * 29.0 + normal.y * 47.0));
+    // Use the quantised axis-aligned face normal in the hash: tiny per-pixel
+    // interpolation jitter in the normalised interpolated normal otherwise
+    // pushes hash tiles near a palette threshold across the boundary and
+    // produces screen-horizontal stripe artifacts inside bright tiles.
+    vec3 faceNormal = round(normal);
+    float h = hash13(vec3(cell, faceNormal.x * 13.0 + faceNormal.z * 29.0 + faceNormal.y * 47.0));
     vec3 tile = vec3(0.04, 0.24, 0.42);
     if (h < 0.22) {
         tile = vec3(0.035, 0.20, 0.38);
@@ -542,15 +553,83 @@ float fresnelDielectricInternal(float cosI, float ior) {
     return clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0);
 }
 
+// Dry / wet tile lighting for the pool wall band above the waterline (also
+// used by refracted rays that hit the pool wall between the water surface and
+// the deck). Wetness darkens the tile and adds a soft sheen near the waterline.
+vec3 poolDryTileLighting(vec3 hitPos, vec3 hitNormal, vec3 sunDir, vec3 sunColor) {
+    vec2 tileUv;
+    vec3 albedo = poolTileAlbedo(hitPos, hitNormal, tileUv);
+    float nDotL = max(dot(hitNormal, sunDir), 0.0);
+    float visibility = sunVisibility(hitPos);
+    vec3 direct = sunColor * nDotL * visibility * (1.0 / PI) * 0.82;
+    vec3 ambient = mix(scene.pbrGroundAmbient.rgb, scene.pbrSkyAmbient.rgb, 0.75) * 0.88;
+    float above = max(hitPos.y - POOL_WATER_Y, 0.0);
+    float wet = 1.0 - smoothstep(0.015, 0.16, above);
+    vec3 wetAlbedo = albedo * mix(1.0, 0.66, wet);
+    vec3 V = normalize(scene.cameraPosition.xyz - hitPos);
+    vec3 H = normalize(V + sunDir);
+    float spec = pow(max(dot(hitNormal, H), 0.0), 64.0) * wet * visibility;
+    vec3 sheen = scene.pbrSkyAmbient.rgb * (0.10 * wet);
+    return wetAlbedo * (direct + ambient) + sunColor * spec * 0.30 + sheen;
+}
+
 // Ray leaving the water surface upward into air: passes through the deck hole
-// to the sky, or hits the underside of the surrounding stone deck/coping.
-vec3 traceOutsidePool(vec3 origin, vec3 dir, vec3 sunDir) {
+// to the sky, hits the tile wall band above the waterline, or hits the
+// underside of the surrounding stone deck/coping.
+vec3 traceOutsidePool(vec3 origin, vec3 dir, vec3 sunDir, vec3 sunColor) {
     if (dir.y > 1.0e-4) {
+        // Nearest vertical tile wall between waterline and deck.
+        float tWall = 1.0e9;
+        vec3 wallN = vec3(0.0);
+        if (dir.x > 1.0e-5) {
+            float tw = (POOL_HALF_X - origin.x) / dir.x;
+            if (tw > 0.0 && tw < tWall) {
+                vec3 h = origin + dir * tw;
+                if (abs(h.z) <= POOL_HALF_Z && h.y > POOL_WATER_Y - 0.02 && h.y <= 0.0001) {
+                    tWall = tw;
+                    wallN = vec3(-1.0, 0.0, 0.0);
+                }
+            }
+        } else if (dir.x < -1.0e-5) {
+            float tw = (-POOL_HALF_X - origin.x) / dir.x;
+            if (tw > 0.0 && tw < tWall) {
+                vec3 h = origin + dir * tw;
+                if (abs(h.z) <= POOL_HALF_Z && h.y > POOL_WATER_Y - 0.02 && h.y <= 0.0001) {
+                    tWall = tw;
+                    wallN = vec3(1.0, 0.0, 0.0);
+                }
+            }
+        }
+        if (dir.z > 1.0e-5) {
+            float tw = (POOL_HALF_Z - origin.z) / dir.z;
+            if (tw > 0.0 && tw < tWall) {
+                vec3 h = origin + dir * tw;
+                if (abs(h.x) <= POOL_HALF_X && h.y > POOL_WATER_Y - 0.02 && h.y <= 0.0001) {
+                    tWall = tw;
+                    wallN = vec3(0.0, 0.0, -1.0);
+                }
+            }
+        } else if (dir.z < -1.0e-5) {
+            float tw = (-POOL_HALF_Z - origin.z) / dir.z;
+            if (tw > 0.0 && tw < tWall) {
+                vec3 h = origin + dir * tw;
+                if (abs(h.x) <= POOL_HALF_X && h.y > POOL_WATER_Y - 0.02 && h.y <= 0.0001) {
+                    tWall = tw;
+                    wallN = vec3(0.0, 0.0, 1.0);
+                }
+            }
+        }
+
         float tDeck = -origin.y / dir.y;  // deck plane y = 0
         if (tDeck > 0.0) {
             vec3 hit = origin + dir * tDeck;
             bool insideHole = abs(hit.x) < 3.94 && abs(hit.z) < 2.44;
             bool underDeck = abs(hit.x) < 13.0 && abs(hit.z) < 10.0;
+            if (tWall < tDeck) {
+                vec3 h = origin + dir * tWall;
+                h.y = clamp(h.y, POOL_WATER_Y, 0.0);
+                return poolDryTileLighting(h, wallN, sunDir, sunColor);
+            }
             if (underDeck && !insideHole) {
                 vec3 stone = vec3(0.27, 0.245, 0.205);
                 vec3 ambient = mix(scene.pbrGroundAmbient.rgb, scene.pbrSkyAmbient.rgb, 0.30);
@@ -593,7 +672,7 @@ vec3 shadePoolWater(vec3 worldPosition, vec3 viewDir, vec3 lightDir, vec3 sunDir
         vec3 T = refract(rd, -N, ior);
         vec3 outside = vec3(0.0);
         if (dot(T, T) > 1.0e-6) {
-            outside = traceOutsidePool(worldPosition, normalize(T), sunDir);
+            outside = traceOutsidePool(worldPosition, normalize(T), sunDir, sunColor);
         }
 
         vec3 Rdir = reflect(rd, N);
@@ -682,16 +761,19 @@ vec3 shadePoolWater(vec3 worldPosition, vec3 viewDir, vec3 lightDir, vec3 sunDir
     return color;
 }
 
-// Underwater pool wall/floor tiles (MATERIAL_PBR_POOL_TILES). Seen directly by
-// an underwater camera; from above they are hidden behind the opaque water
-// surface. Applies tile lighting, caustics, camera-path water absorption and
-// optional BSSRDF volume in-scatter along the camera-to-tile path.
+// Pool wall/floor tiles (MATERIAL_PBR_POOL_TILES). Below the waterline they
+// are seen by an underwater camera (water absorption, caustics and optional
+// BSSRDF in-scatter); the wall band above the waterline is visible from the
+// air side and uses dry/wet tile shading so the basin closes up to the deck.
 vec3 shadePoolInterior(vec3 worldPosition, vec3 geometricNormal, vec3 viewDir, vec3 sunDir) {
     float t = scene.skyParams.x;
     vec3 N = normalize(geometricNormal);
+    vec3 sunColor = sunTint(sunDir) * scene.lightColor.rgb * scene.lightPosition.w * SUN_ENERGY;
+    if (worldPosition.y > POOL_WATER_Y) {
+        return poolDryTileLighting(worldPosition, N, sunDir, sunColor);
+    }
     vec3 waterColor = clamp(pc.baseColor.rgb, vec3(0.01), vec3(1.0));
     vec3 sigma = -log(waterColor) * (1.0 / max(pc.attenuationDistance, 0.05));
-    vec3 sunColor = sunTint(sunDir) * scene.lightColor.rgb * scene.lightPosition.w * SUN_ENERGY;
     float visibility = sunVisibility(worldPosition);
     vec3 tileLit = poolTileLighting(worldPosition, N, sunDir, sunColor, t, sigma, waterColor);
     float camDist = distance(scene.cameraPosition.xyz, worldPosition);
@@ -699,6 +781,960 @@ vec3 shadePoolInterior(vec3 worldPosition, vec3 geometricNormal, vec3 viewDir, v
     float bssW = clamp(pc.transmission, 0.0, 1.0);
     vec3 inScatter = poolVolumeInScatter(camDist, sigma, waterColor, sunDir, sunColor, -viewDir, visibility);
     return tileLit * viewT + inScatter * bssW;
+}
+
+// ---------------------------------------------------------------------------
+// DSDF (Dirac-delta scattering distribution) glass cup with water on a table
+// (MATERIAL_PBR_GLASS_DSDF, ABI v7)
+//
+// The whole scene is ray traced procedurally by a camera-facing full-screen
+// quad. Every glass/water/air boundary is a perfectly smooth dielectric
+// interface whose DSDF is a pair of Dirac delta distributions:
+//   BRDF: f_r(wi -> wo) = F(theta) * delta(wo - reflect(wi)) / |cos(theta_o)|
+//   BTDF: f_t(wi -> wo) = (1-F(theta)) * delta(wo - refract(wi)) * eta^2 / |cos(theta_o)|
+// so reflection/refraction have no blur lobe at all (roughness 0). The ray
+// tracer deterministically splits each incident ray into the Fresnel-weighted
+// Dirac reflection and refraction branches (iterative stack, up to 5 interface
+// events), producing the sharp glints, thick-base refraction, inverted
+// secondary reflections and total internal reflection of a complex glass cup.
+// The cup is an analytic SDF shell (outer cylinder minus open cavity) filled by
+// a water cylinder region; Beer-Lambert absorption and optional scattering act
+// inside glass and water.
+//
+// Field mapping for MATERIAL_PBR_GLASS_DSDF (MeshDraw):
+//   textureId      -> uTexture    = equirect studio environment (sRGB, repeat)
+//   attachAuxTexture -> uAuxTexture = table wood albedo (sRGB) + roughness A
+//   baseColor.rgb  = water absorption tint (Beer-Lambert color)
+//   baseColor.a    = water fill fraction 0..1
+//   specular       = DSDF mode: 0 full (delta BRDF+BTDF), 1 delta-BRDF only,
+//                    2 delta-BTDF only
+//   transmission   = water volume scattering weight (0..1)
+//   ior            = glass index of refraction (1.5)
+//   thicknessScale = glass absorption density multiplier (1.0)
+//   attenuationDistance = water absorption distance in metres
+//   dispersion     = RGB spectral dispersion strength (0..0.05)
+// ---------------------------------------------------------------------------
+const int GC_AIR = 0;
+const int GC_GLASS = 1;
+const int GC_WATER = 2;
+const float GC_TABLE_Y = 0.75;
+const float GC_TABLE_THICK = 0.045;
+const float GC_CUP_R = 0.043;
+const float GC_CUP_H = 0.125;
+const float GC_CAVITY_R = 0.038;
+const float GC_CAVITY_BASE = 0.020;
+const float GC_WATER_IOR = 1.333;
+const float GC_HIT_EPS = 0.00012;
+const float GC_PROBE = 0.00032;
+const float GC_RAY_OFFSET = 0.00035;
+const vec3 GC_GLASS_SIGMA_BASE = vec3(9.0, 2.6, 4.6);
+const int GC_MAX_STACK = 12;
+const float GC_CUP_EDGE = 0.0035;
+
+// Interior room that surrounds the still life: warm plaster/wainscot walls,
+// wooden floorboards, ceiling and wooden-framed windows on three walls. The
+// default camera looks into the back-wall window corner.
+const float GC_ROOM_MINX = -2.35;
+const float GC_ROOM_MAXX = 2.45;
+const float GC_ROOM_MINZ = -2.10;
+const float GC_ROOM_MAXZ = 2.70;
+const float GC_ROOM_CEIL = 2.65;
+const float GC_BASEBOARD_H = 0.12;
+const float GC_WAINSCOT_H = 0.78;
+const float GC_CHAIRRAIL_H = 0.84;
+const float GC_WINDOW_FRAME = 0.075;
+const float GC_WINDOW_SILL = 0.110;
+const float GC_WINDOW_BAR = 0.020;
+
+// Rounded tumbler shell: a rounded cylinder (slightly rounded rim and base
+// edge) minus the open inner cavity. The SDF gradient stays well defined on
+// the rounded edge for smooth specular highlights.
+float gcSdOuter(vec3 p) {
+    vec3 q = p - vec3(0.0, GC_TABLE_Y + GC_CUP_H * 0.5, 0.0);
+    float rad = length(q.xz);
+    vec2 d = vec2(rad - (GC_CUP_R - GC_CUP_EDGE), abs(q.y) - (GC_CUP_H * 0.5 - GC_CUP_EDGE));
+    return length(max(d, vec2(0.0))) + min(max(d.x, d.y), 0.0) - GC_CUP_EDGE;
+}
+
+float gcSdCavity(vec3 p) {
+    vec3 q = p - vec3(0.0, GC_TABLE_Y, 0.0);
+    return max(length(q.xz) - GC_CAVITY_R, GC_CAVITY_BASE - q.y);
+}
+
+float gcSdGlass(vec3 p) {
+    return max(gcSdOuter(p), -gcSdCavity(p));
+}
+
+float gcSdWater(vec3 p, float waterY) {
+    if (waterY <= GC_CAVITY_BASE + 1.0e-4) {
+        return 1.0;
+    }
+    vec3 q = p - vec3(0.0, GC_TABLE_Y, 0.0);
+    return max(length(q.xz) - GC_CAVITY_R, max(GC_CAVITY_BASE - q.y, q.y - waterY));
+}
+
+int gcMediumAt(vec3 p, float waterY) {
+    if (gcSdWater(p, waterY) < 0.0) {
+        return GC_WATER;
+    }
+    if (gcSdGlass(p) < 0.0) {
+        return GC_GLASS;
+    }
+    return GC_AIR;
+}
+
+vec3 gcNormalGlass(vec3 p) {
+    const float e = 0.00022;
+    const vec2 k = vec2(1.0, -1.0);
+    return normalize(k.xyy * gcSdGlass(p + k.xyy * e) +
+                     k.yyx * gcSdGlass(p + k.yyx * e) +
+                     k.yxy * gcSdGlass(p + k.yxy * e) +
+                     k.xxx * gcSdGlass(p + k.xxx * e));
+}
+
+vec3 gcNormalWater(vec3 p, float waterY) {
+    const float e = 0.00022;
+    const vec2 k = vec2(1.0, -1.0);
+    vec3 n = normalize(k.xyy * gcSdWater(p + k.xyy * e, waterY) +
+                       k.yyx * gcSdWater(p + k.yyx * e, waterY) +
+                       k.yxy * gcSdWater(p + k.yxy * e, waterY) +
+                       k.xxx * gcSdWater(p + k.xxx * e, waterY));
+    vec3 q = p - vec3(0.0, GC_TABLE_Y, 0.0);
+    if (n.y > 0.25 && abs(q.y - waterY) < 0.004) {
+        float t = scene.skyParams.x;
+        float nx = cos(q.x * 220.0 + q.z * 95.0 + t * 2.6) * 0.020 +
+                   cos(q.x * 80.0 - q.z * 165.0 - t * 1.8) * 0.012;
+        float nz = cos(q.z * 240.0 + q.x * 75.0 - t * 2.2) * 0.020 +
+                   cos(q.z * 90.0 - q.x * 150.0 + t * 2.3) * 0.012;
+        n = normalize(vec3(n.x - nx, n.y, n.z - nz));
+    }
+    return n;
+}
+
+bool gcRayHitsCupSphere(vec3 ro, vec3 rd, float radius) {
+    vec3 c = vec3(0.0, GC_TABLE_Y + GC_CUP_H * 0.5, 0.0);
+    vec3 oc = ro - c;
+    float b = dot(oc, rd);
+    float cc = dot(oc, oc) - radius * radius;
+    float h = b * b - cc;
+    if (h < 0.0) {
+        return false;
+    }
+    return cc <= 0.0 || (-b - sqrt(h)) > 0.0;
+}
+
+bool gcRayHitsCupBounding(vec3 ro, vec3 rd) {
+    return gcRayHitsCupSphere(ro, rd, 0.086);
+}
+
+// Sphere trace through air toward the glass/water union. Works both outside
+// the cup and inside the empty part of the cavity (the open cup mouth lets
+// air rays reach the inner wall and water surface).
+float gcTraceAirToCup(vec3 o, vec3 d, float waterY, float tMax) {
+    float t = 0.0;
+    for (int i = 0; i < 72; ++i) {
+        vec3 p = o + d * t;
+        float sd = min(gcSdGlass(p), gcSdWater(p, waterY));
+        if (sd < GC_HIT_EPS) {
+            return t;
+        }
+        t += max(sd * 0.85, 0.00025);
+        if (t >= tMax) {
+            break;
+        }
+    }
+    return -1.0;
+}
+
+vec3 gcSunColor(vec3 sunDir) {
+    return sunTint(sunDir) * scene.lightColor.rgb * scene.lightPosition.w * SUN_ENERGY;
+}
+
+vec3 gcEnvRadianceLod(vec3 dir, vec3 sunDir, float lod) {
+    float u = atan(dir.z, dir.x) / (2.0 * PI) + 0.5;
+    float v = acos(clamp(dir.y, -1.0, 1.0)) / PI;
+    vec3 c = textureLod(uTexture, vec2(u, v), lod).rgb;
+    c *= 1.04 * scene.skyTint.rgb;
+    float s = max(dot(dir, sunDir), 0.0);
+    vec3 glow = scene.lightColor.rgb * scene.lightPosition.w * scene.skyTint.rgb *
+                (pow(s, 420.0) * 2.4 + pow(s, 24.0) * 0.04);
+    return c + glow * exp(-lod * 0.45);
+}
+
+vec3 gcEnvRadiance(vec3 dir, vec3 sunDir) {
+    return gcEnvRadianceLod(dir, sunDir, 0.0);
+}
+
+vec3 gcWoodAlbedo(vec3 p, vec3 n, out float roughness) {
+    vec2 uv;
+    float shade = 1.0;
+    if (abs(n.y) > 0.5) {
+        // Tabletop: three walnut boards running along X with darker seams.
+        float z = p.z + 0.27;
+        float board = floor(clamp(z / 0.18, 0.0, 2.0));
+        float zl = z - board * 0.18;
+        float seam = smoothstep(0.0, 0.0055, zl) * (1.0 - smoothstep(0.1745, 0.18, zl));
+        uv = vec2(p.x * 1.55 + board * 0.37 + 0.13, p.z * 2.70 + board * 0.23 + 0.31);
+        shade = mix(0.16, 1.0, seam) * (0.91 + 0.065 * board);
+    } else if (abs(n.x) > 0.5) {
+        uv = vec2(p.y * 2.4, p.z * 2.1) + vec2(0.41, 0.17);
+    } else {
+        uv = vec2(p.y * 2.4, p.x * 2.1) + vec2(0.07, 0.53);
+    }
+    vec4 t = textureLod(uAuxTexture, uv, 0.0);
+    roughness = clamp(t.a, 0.16, 0.70);
+    return t.rgb * shade;
+}
+
+// Procedural daylight garden / sky seen through the room windows.
+vec3 gcOutdoorRadiance(vec3 dir, vec3 sunDir) {
+    vec3 d = normalize(dir);
+    float y = d.y;
+    float az = atan(d.z, d.x);
+    vec3 hor = vec3(0.96, 0.95, 0.90);
+    vec3 zen = vec3(0.15, 0.39, 0.86);
+    float t = pow(clamp(y * 4.0 + 0.08, 0.0, 1.0), 0.72);
+    vec3 col = mix(hor, zen, t);
+    float s = max(dot(d, sunDir), 0.0);
+    col += scene.lightColor.rgb * scene.lightPosition.w * scene.skyTint.rgb *
+           (pow(s, 900.0) * 7.0 + pow(s, 40.0) * 0.55 + pow(s, 6.0) * 0.10);
+    // Fair-weather cumulus clouds: three octaves with crisp edges.
+    vec2 cp = d.xz / max(y + 0.50, 0.26);
+    float n1 = valueNoise3(vec3(cp * 4.2 + vec2(3.1, -1.7), 0.37));
+    float n2 = valueNoise3(vec3(cp * 8.6 - vec2(1.4, 2.2), 1.91));
+    float n3 = valueNoise3(vec3(cp * 16.5 + vec2(0.7, 4.3), 3.13));
+    float cl = n1 * 0.55 + n2 * 0.30 + n3 * 0.15;
+    float cloudMask = smoothstep(0.525, 0.615, cl + (y - 0.09) * 0.35) *
+                      smoothstep(0.040, 0.075, y);
+    vec3 cloudCol = vec3(1.12, 1.09, 1.02) * (0.86 + 0.28 * cl);
+    col = mix(col, cloudCol, cloudMask * 0.88);
+    // Distant hazy blue-green hills.
+    float hillH = 0.056 + 0.020 * valueNoise3(vec3(az * 1.9, 0.4, 2.1)) + 0.008 * sin(az * 6.0 + 0.5);
+    float hillVar = valueNoise3(vec3(az * 3.8, 1.1, 0.7));
+    vec3 hillCol = mix(vec3(0.27, 0.39, 0.37), vec3(0.40, 0.51, 0.44), hillVar);
+    float hillMask = (1.0 - smoothstep(hillH - 0.005, hillH + 0.005, y)) * smoothstep(0.015, 0.03, y);
+    col = mix(col, hillCol, hillMask * 0.90);
+    // Garden tree line / hedge in the lower band, with leafy silhouette bumps.
+    float treeH = 0.038 + 0.016 * valueNoise3(vec3(az * 3.7, 0.9, 1.3)) +
+                  0.007 * valueNoise3(vec3(az * 19.0, 2.2, 3.1)) +
+                  0.005 * sin(az * 41.0 + 0.7);
+    float leaf = smoothstep(0.25, 0.78, valueNoise3(vec3(az * 20.0, y * 34.0, 2.7)));
+    vec3 trees = mix(vec3(0.022, 0.062, 0.020), vec3(0.100, 0.195, 0.055), leaf) +
+                 vec3(0.018, 0.030, 0.010) * scene.lightColor.rgb;
+    float treeMask = (1.0 - smoothstep(treeH - 0.005, treeH + 0.005, y)) *
+                     smoothstep(-0.015, 0.003, y);
+    col = mix(col, trees, treeMask);
+    float lawnMask = 1.0 - smoothstep(-0.035, -0.005, y);
+    vec3 lawn = vec3(0.115, 0.225, 0.070) * (0.80 + 0.32 * valueNoise3(vec3(d.xz * 19.0, 2.3)));
+    col = mix(col, lawn, lawnMask);
+    return col * 0.86;
+}
+
+// The room has one large window: on the back wall (wall 0). The other walls
+// are solid white plaster, so all daylight enters through this single window.
+void gcWindowSpec(int wall, out vec2 center, out vec2 halfExt) {
+    if (wall == 0) {
+        center = vec2(-0.45, 1.64);
+        halfExt = vec2(0.85, 0.78);
+    } else {
+        center = vec2(0.0, 0.0);
+        halfExt = vec2(0.0, 0.0);
+    }
+}
+
+vec2 gcWallUV(vec3 p, int wall) {
+    if (wall == 1 || wall == 3) {
+        return vec2(p.z, p.y);
+    }
+    return vec2(p.x, p.y);
+}
+
+int gcWallFromNormal(vec3 n) {
+    if (n.z > 0.5) return 0;
+    if (n.x < -0.5) return 1;
+    if (n.z < -0.5) return 2;
+    if (n.x > 0.5) return 3;
+    return -1;
+}
+
+// outerMask: inside the wooden window casing rect; glassMask: inside a glass
+// pane (casing and 2x2 muntin bars removed). `soft` feathers edges in metres.
+void gcWindowMasks(vec2 uv, int wall, float soft, out float outerMask, out float glassMask) {
+    vec2 c;
+    vec2 h;
+    gcWindowSpec(wall, c, h);
+    if (h.x <= 0.0) {
+        outerMask = 0.0;
+        glassMask = 0.0;
+        return;
+    }
+    vec2 d = abs(uv - c);
+    outerMask = (1.0 - smoothstep(h.x - soft, h.x + soft, d.x)) *
+                (1.0 - smoothstep(h.y - soft, h.y + soft, d.y));
+    float ix = 1.0 - smoothstep(h.x - GC_WINDOW_FRAME - soft, h.x - GC_WINDOW_FRAME + soft, d.x);
+    float iyTop = 1.0 - smoothstep(h.y - GC_WINDOW_FRAME - soft, h.y - GC_WINDOW_FRAME + soft, d.y);
+    float yBottom = c.y - h.y + GC_WINDOW_SILL;
+    float yTop = c.y + h.y - GC_WINDOW_FRAME;
+    float iyBottom = smoothstep(yBottom - soft, yBottom + soft, uv.y);
+    float barX = smoothstep(GC_WINDOW_BAR - soft, GC_WINDOW_BAR + soft, d.x);
+    // 2 columns x 3 rows of panes (two horizontal muntins).
+    float rowH = (yTop - yBottom) / 3.0;
+    float barY1 = smoothstep(GC_WINDOW_BAR - soft, GC_WINDOW_BAR + soft, abs(uv.y - (yBottom + rowH)));
+    float barY2 = smoothstep(GC_WINDOW_BAR - soft, GC_WINDOW_BAR + soft, abs(uv.y - (yBottom + 2.0 * rowH)));
+    glassMask = outerMask * ix * iyTop * iyBottom * barX * barY1 * barY2;
+}
+
+// Exit distance of a ray leaving the room box from the inside.
+float gcRoomExit(vec3 ro, vec3 rd, out vec3 nOut) {
+    float best = 1.0e9;
+    nOut = vec3(0.0, 1.0, 0.0);
+    float t;
+    if (rd.x > 1.0e-6) {
+        t = (GC_ROOM_MAXX - ro.x) / rd.x;
+        if (t > 1.0e-4 && t < best) { best = t; nOut = vec3(-1.0, 0.0, 0.0); }
+    } else if (rd.x < -1.0e-6) {
+        t = (GC_ROOM_MINX - ro.x) / rd.x;
+        if (t > 1.0e-4 && t < best) { best = t; nOut = vec3(1.0, 0.0, 0.0); }
+    }
+    if (rd.y > 1.0e-6) {
+        t = (GC_ROOM_CEIL - ro.y) / rd.y;
+        if (t > 1.0e-4 && t < best) { best = t; nOut = vec3(0.0, -1.0, 0.0); }
+    } else if (rd.y < -1.0e-6) {
+        t = (0.0 - ro.y) / rd.y;
+        if (t > 1.0e-4 && t < best) { best = t; nOut = vec3(0.0, 1.0, 0.0); }
+    }
+    if (rd.z > 1.0e-6) {
+        t = (GC_ROOM_MAXZ - ro.z) / rd.z;
+        if (t > 1.0e-4 && t < best) { best = t; nOut = vec3(0.0, 0.0, -1.0); }
+    } else if (rd.z < -1.0e-6) {
+        t = (GC_ROOM_MINZ - ro.z) / rd.z;
+        if (t > 1.0e-4 && t < best) { best = t; nOut = vec3(0.0, 0.0, 1.0); }
+    }
+    return best > 1.0e8 ? -1.0 : best;
+}
+
+// Soft sunlight patch from a room window: trace from p toward the sun to the
+// room boundary and test whether that exit lands on a glass pane.
+float gcSunPatch(vec3 p, vec3 sunDir) {
+    vec3 nOut;
+    float t = gcRoomExit(p, sunDir, nOut);
+    if (t < 0.0) {
+        return 0.0;
+    }
+    int wall = gcWallFromNormal(nOut);
+    if (wall < 0 || wall > 2) {
+        return 0.0;
+    }
+    vec3 pe = p + sunDir * t;
+    float outerMask;
+    float glassMask;
+    gcWindowMasks(gcWallUV(pe, wall), wall, 0.025, outerMask, glassMask);
+    return glassMask;
+}
+
+float gcBoxHit(vec3 ro, vec3 rd, vec3 c, vec3 h, out vec3 n) {
+    vec3 safe = vec3(
+        abs(rd.x) > 1.0e-7 ? rd.x : (rd.x >= 0.0 ? 1.0e-7 : -1.0e-7),
+        abs(rd.y) > 1.0e-7 ? rd.y : (rd.y >= 0.0 ? 1.0e-7 : -1.0e-7),
+        abs(rd.z) > 1.0e-7 ? rd.z : (rd.z >= 0.0 ? 1.0e-7 : -1.0e-7));
+    vec3 inv = 1.0 / safe;
+    vec3 o = ro - c;
+    vec3 t0 = (-h - o) * inv;
+    vec3 t1 = (h - o) * inv;
+    vec3 tmin = min(t0, t1);
+    vec3 tmax = max(t0, t1);
+    float tNear = max(max(tmin.x, tmin.y), tmin.z);
+    float tFar = min(min(tmax.x, tmax.y), tmax.z);
+    n = vec3(0.0);
+    if (tNear > tFar || tFar < 1.0e-4 || tNear < 1.0e-4) {
+        return -1.0;
+    }
+    if (tNear == tmin.x) {
+        n = vec3(rd.x < 0.0 ? 1.0 : -1.0, 0.0, 0.0);
+    } else if (tNear == tmin.y) {
+        n = vec3(0.0, rd.y < 0.0 ? 1.0 : -1.0, 0.0);
+    } else {
+        n = vec3(0.0, 0.0, rd.z < 0.0 ? 1.0 : -1.0);
+    }
+    return tNear;
+}
+
+// External (non-cup) scene: wooden table top + apron + four legs inside the
+// room (walls with windows, wooden floorboards, ceiling).
+// kind: 0 none, 1 table top, 2 wood legs/apron, 3 floor, 4 wall, 5 ceiling.
+float gcTraceExternal(vec3 ro, vec3 rd, out vec3 n, out int kind) {
+    float best = 1.0e9;
+    n = vec3(0.0, 1.0, 0.0);
+    kind = 0;
+
+    // Enclosing room box (camera and bounce rays always start inside).
+    vec3 rn;
+    float t = gcRoomExit(ro, rd, rn);
+    if (t > 0.0) {
+        best = t;
+        n = rn;
+        if (abs(rn.y) > 0.5) {
+            kind = (rn.y > 0.0) ? 3 : 5;
+        } else {
+            kind = 4;
+        }
+    }
+
+    vec3 tn;
+    t = gcBoxHit(ro, rd, vec3(0.0, GC_TABLE_Y - GC_TABLE_THICK * 0.5, 0.0),
+                 vec3(0.38, GC_TABLE_THICK * 0.5, 0.27), tn);
+    if (t > 0.0 && t < best) {
+        best = t;
+        n = tn;
+        kind = 1;
+    }
+    float legH = GC_TABLE_Y - GC_TABLE_THICK;
+    t = gcBoxHit(ro, rd, vec3(0.0, GC_TABLE_Y - GC_TABLE_THICK - 0.024, 0.0),
+                 vec3(0.33, 0.024, 0.22), tn);
+    if (t > 0.0 && t < best) {
+        best = t;
+        n = tn;
+        kind = 2;
+    }
+    for (int i = 0; i < 4; ++i) {
+        float sx = (i == 0 || i == 1) ? 1.0 : -1.0;
+        float sz = (i == 0 || i == 2) ? 1.0 : -1.0;
+        t = gcBoxHit(ro, rd, vec3(sx * 0.33, legH * 0.5, sz * 0.22),
+                     vec3(0.026, legH * 0.5, 0.026), tn);
+        if (t > 0.0 && t < best) {
+            best = t;
+            n = tn;
+            kind = 2;
+        }
+    }
+    if (kind == 0) {
+        return -1.0;
+    }
+    return best;
+}
+
+vec3 gcShadeExternal(vec3 p, vec3 d, vec3 n, int kind, vec3 sunDir, float dist) {
+    vec3 sunCol = gcSunColor(sunDir);
+    vec3 V = -normalize(d);
+    float nDotV = max(dot(n, V), 0.0);
+    float nDotL = max(dot(n, sunDir), 0.0);
+    vec3 hemi = mix(scene.pbrGroundAmbient.rgb, scene.pbrSkyAmbient.rgb, 0.5 + 0.5 * n.y);
+
+    if (kind == 4) {
+        // White plaster wall / white painted wainscot + trim; the single back
+        // window has a white casing, 2x2 glass panes with white muntins and a
+        // procedural daylight garden view. Sunlight only enters through it.
+        int wall = gcWallFromNormal(n);
+        vec2 uv = gcWallUV(p, wall);
+        float nz = valueNoise3(p * vec3(1.7, 2.1, 1.7));
+        vec3 plaster = vec3(0.76, 0.745, 0.71) * (0.95 + 0.09 * nz);
+        plaster *= mix(0.95, 1.02, clamp(p.y / GC_ROOM_CEIL, 0.0, 1.0));
+        float outerMask = 0.0;
+        float glassMask = 0.0;
+        gcWindowMasks(uv, wall, 0.0025, outerMask, glassMask);
+        float frameMask = max(outerMask - glassMask, 0.0);
+        float sunSpot = (nDotL > 0.01) ? gcSunPatch(p + n * 0.004, sunDir) : 0.0;
+
+        vec3 wallAlb;
+        if (p.y < GC_BASEBOARD_H) {
+            wallAlb = vec3(0.88, 0.865, 0.83) *
+                      (0.90 + 0.10 * (1.0 - smoothstep(GC_BASEBOARD_H - 0.02, GC_BASEBOARD_H, p.y)));
+        } else if (p.y < GC_WAINSCOT_H) {
+            // White painted paneled wainscot with subtle vertical grooves.
+            float gp = uv.x / 0.34 + 0.13;
+            float g = abs(fract(gp + 0.5) - 0.5) * 0.34;
+            float groove = smoothstep(0.0, 0.015, g);
+            float bevel = smoothstep(0.012, 0.026, g) * (1.0 - smoothstep(0.026, 0.044, g));
+            wallAlb = vec3(0.80, 0.785, 0.75) * mix(0.78, 1.0, groove) + vec3(0.020) * bevel;
+        } else if (p.y < GC_CHAIRRAIL_H) {
+            wallAlb = vec3(0.90, 0.885, 0.85);
+        } else {
+            wallAlb = plaster;
+        }
+
+        vec2 wc;
+        vec2 wh;
+        gcWindowSpec(wall, wc, wh);
+        float spill = 0.0;
+        float sillShadow = 0.0;
+        float casingAO = 0.0;
+        if (wh.x > 0.0) {
+            vec2 wq = max(abs(uv - wc) - wh, vec2(0.0));
+            float wd = length(wq);
+            spill = exp(-wd * 4.5);
+            casingAO = exp(-wd * 24.0) * 0.42;
+            float belowY = (wc.y - wh.y) - uv.y;
+            if (belowY > 0.0 && abs(uv.x - wc.x) < wh.x + 0.05) {
+                sillShadow = exp(-belowY / 0.11) * 0.32;
+            }
+        }
+
+        // Bright white interior: strong bounce fill so plaster reads white.
+        vec3 wallLight = hemi * 2.35 + vec3(0.14, 0.132, 0.118);
+        float cornerDist = (wall == 0 || wall == 2) ? min(p.x - GC_ROOM_MINX, GC_ROOM_MAXX - p.x)
+                                                    : min(p.z - GC_ROOM_MINZ, GC_ROOM_MAXZ - p.z);
+        float ao = mix(0.88, 1.0, smoothstep(0.0, 0.26, p.y)) *
+                   mix(0.85, 1.0, smoothstep(0.0, 0.35, GC_ROOM_CEIL - p.y)) *
+                   mix(0.62, 1.0, smoothstep(0.0, 0.55, cornerDist));
+        ao *= 1.0 - casingAO;
+        vec3 wallCol = wallAlb * (wallLight * ao + sunCol * (sunSpot * nDotL * 0.85) / PI +
+                                  scene.lightColor.rgb * (spill * 0.28));
+        wallCol *= 1.0 - sillShadow;
+
+        vec3 frameAlb = vec3(0.92, 0.905, 0.87);
+        vec3 frameCol = frameAlb * (hemi * 2.50 + vec3(0.16, 0.15, 0.13) +
+                                    scene.lightColor.rgb * 0.08 +
+                                    sunCol * (sunSpot * nDotL * 0.45) / PI);
+
+        vec3 glassCol = gcOutdoorRadiance(d, sunDir);
+        return wallCol * (1.0 - outerMask) + frameCol * frameMask + glassCol * glassMask;
+    }
+
+    if (kind == 5) {
+        // White ceiling with soft corner AO.
+        vec3 albedo = vec3(0.84, 0.825, 0.79) * (0.95 + 0.08 * valueNoise3(p * vec3(1.4, 1.8, 1.4)));
+        float edge = min(min(p.x - GC_ROOM_MINX, GC_ROOM_MAXX - p.x),
+                         min(p.z - GC_ROOM_MINZ, GC_ROOM_MAXZ - p.z));
+        float ao = mix(0.74, 1.0, smoothstep(0.0, 0.45, edge));
+        return albedo * ((hemi * 2.10 + vec3(0.12, 0.112, 0.10)) * ao);
+    }
+
+    if (kind == 3) {
+        // Classic black & white checkerboard tile floor with beveled tile
+        // edges, recessed grout lines, per-tile tone variation, polished black /
+        // satin white gloss, wall/table contact AO and the ray-traced window
+        // sunlight patch.
+        const float TILE = 0.36;
+        vec2 tp = p.xz / TILE;
+        vec2 cell = floor(tp);
+        vec2 f = fract(tp) - 0.5;
+        float parity = mod(cell.x + cell.y, 2.0);
+        float isWhite = 1.0 - parity;
+        float edgeX = 0.5 - abs(f.x);
+        float edgeZ = 0.5 - abs(f.y);
+        float edge = min(edgeX, edgeZ);
+        float groutW = 0.013 / TILE;
+        float bevelW = 0.030 / TILE;
+        vec3 fn = vec3(0.0, 1.0, 0.0);
+        float bevelSlope = 0.62;
+        if (edgeX < bevelW) {
+            fn.x += sign(f.x) * bevelSlope * (1.0 - edgeX / bevelW);
+        }
+        if (edgeZ < bevelW) {
+            fn.z += sign(f.y) * bevelSlope * (1.0 - edgeZ / bevelW);
+        }
+        fn = normalize(fn);
+        float inGrout = 1.0 - smoothstep(groutW * 0.35, groutW * 1.15, edge);
+
+        float veinA = valueNoise3(vec3(p.x * 8.5, 0.3, p.z * 8.5));
+        float veinB = valueNoise3(vec3(p.x * 3.0 + 4.0, 1.7, p.z * 3.0));
+        vec3 whiteAlb = vec3(0.72, 0.71, 0.68) * (0.92 + 0.12 * veinB + 0.05 * veinA);
+        whiteAlb *= 1.0 - 0.20 * smoothstep(0.55, 0.80, abs(veinA - 0.5) * 2.0);
+        vec3 blackAlb = vec3(0.030, 0.032, 0.036) * (0.80 + 0.45 * veinB);
+        vec3 albedo = mix(blackAlb, whiteAlb, isWhite);
+        float roughness = mix(0.11, 0.28, isWhite);
+        float tileTone = 0.93 + 0.14 * fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+        albedo *= tileTone;
+        vec3 groutAlb = vec3(0.10, 0.095, 0.085);
+        albedo = mix(albedo, groutAlb, inGrout);
+        roughness = mix(roughness, 0.85, inGrout);
+
+        float ao = 1.0 - 0.65 * inGrout;
+        ao *= mix(0.60, 1.0, smoothstep(groutW, bevelW * 1.5, edge));
+        vec2 q = abs(p.xz) - vec2(0.38, 0.27);
+        float outside = length(max(q, vec2(0.0)));
+        float foot = exp(-outside / 0.13);
+        ao *= mix(1.0, 0.42, foot);
+        float tableShadow = 1.0;
+        vec2 shCenter = -sunDir.xz * (GC_TABLE_Y / max(sunDir.y, 0.22));
+        float sh = length((p.xz - shCenter) / vec2(0.52, 0.42));
+        tableShadow *= mix(1.0, 0.40, 1.0 - smoothstep(0.55, 1.30, sh));
+        tableShadow *= mix(1.0, 0.48, exp(-outside / 0.14));
+        float wdist = min(min(p.x - GC_ROOM_MINX, GC_ROOM_MAXX - p.x),
+                          min(p.z - GC_ROOM_MINZ, GC_ROOM_MAXZ - p.z));
+        ao *= mix(0.60, 1.0, smoothstep(0.0, 0.30, wdist));
+
+        float sunSpot = (nDotL > 0.01) ? gcSunPatch(p + vec3(0.0, 0.004, 0.0), sunDir) : 0.0;
+        sunSpot *= tableShadow;
+        float nDotLF = max(dot(fn, sunDir), 0.0);
+        vec3 floorLight = hemi * 1.30 + vec3(0.05, 0.045, 0.040);
+        // Directional room fill from the window so beveled tile edges show a
+        // clear light/dark chamfer for a raised, three-dimensional tile look.
+        vec3 roomKeyDir = normalize(vec3(-0.15, 0.72, -0.68));
+        float roomKey = max(dot(fn, roomKeyDir), 0.0);
+        float bevelShade = mix(0.70, 1.22, clamp(roomKey, 0.0, 1.0));
+        vec3 col = albedo * (floorLight * bevelShade * ao +
+                             sunCol * (0.95 * sunSpot * nDotLF) / PI);
+
+        vec3 V = -normalize(d);
+        float nDotV = max(dot(fn, V), 0.0);
+        vec3 Fv = fresnelSchlick(nDotV, vec3(0.045));
+        vec3 envRefl = gcEnvRadianceLod(reflect(d, fn), sunDir, roughness * 8.0 + 0.5);
+        float reflWeight = mix(0.92, 0.50, isWhite) * (1.0 - inGrout * 0.85);
+        col += envRefl * Fv * (reflWeight * ao);
+
+        vec3 H = normalize(V + sunDir);
+        float nDotH = max(dot(fn, H), 0.0);
+        float nDotLMod = max(dot(fn, sunDir), 0.0);
+        float D = distributionGGX(nDotH, roughness);
+        float G = geometrySmith(nDotV, nDotLMod, roughness);
+        vec3 F = fresnelSchlick(max(dot(V, H), 0.0), vec3(0.045));
+        vec3 specDirect = (D * G * F) / max(4.0 * nDotV * nDotLMod, 1.0e-4) *
+                          (sunCol * 0.022) * (nDotLMod * sunSpot);
+        col += specDirect;
+        return col;
+    }
+
+    // kind 1: table top, kind 2: apron/legs (walnut planks + PBR wood texture)
+    float roughness;
+    vec3 albedo = gcWoodAlbedo(p, n, roughness);
+    float ao = 1.0;
+    float sunShadow = 1.0;
+    vec3 causticAdd = vec3(0.0);
+    float sunSpot = (nDotL > 0.01 && sunDir.y > 0.02) ? gcSunPatch(p + n * 0.004, sunDir) : 0.0;
+    if (kind == 1) {
+        float r = length(p.xz);
+        float contact = exp(-max(r - GC_CUP_R, 0.0) / 0.024);
+        ao *= mix(1.0, 0.45, contact);
+        if (sunDir.y > 0.05) {
+            // Parallel sunlight is blocked by the cylinder swept along the sun
+            // ray (capsule shadow from the cup base to the top-rim projection).
+            vec2 shift = -sunDir.xz * (GC_CUP_H / max(sunDir.y, 0.12));
+            float segLen = length(shift);
+            vec2 segDir = segLen > 1.0e-4 ? shift / segLen : vec2(0.0, 1.0);
+            float proj = dot(p.xz, segDir);
+            float along = clamp(proj, 0.0, segLen);
+            float perp = abs(dot(p.xz, vec2(-segDir.y, segDir.x)));
+            float dSeg = length(vec2(proj - along, perp));
+            float shadowMask = 1.0 - smoothstep(GC_CUP_R * 0.80, GC_CUP_R * 1.24, dSeg);
+            shadowMask *= mix(1.0, 0.82, clamp(proj / max(segLen, 1.0e-4), 0.0, 1.0));
+            sunShadow *= mix(1.0, 0.22, shadowMask);
+            // Focused aqua caustic lens near the far end of the shadow.
+            vec2 cCenter = shift * 0.78;
+            vec2 cq = p.xz - cCenter;
+            float cr = length(cq);
+            float ang = atan(cq.y, cq.x);
+            float wob = 0.0030 * sin(ang * 5.0 + scene.skyParams.x * 0.8) +
+                        0.0020 * sin(ang * 3.0 - scene.skyParams.x * 0.5);
+            float r2 = cr + wob;
+            float ring = (1.0 - smoothstep(GC_CUP_R * 0.78, GC_CUP_R * 1.06, r2)) *
+                         smoothstep(GC_CUP_R * 0.18, GC_CUP_R * 0.50, r2);
+            float swirl = 0.45 + 0.55 * sin(cq.x * 180.0 +
+                                            sin(cq.y * 150.0 + scene.skyParams.x * 1.1) * 2.1);
+            float caus = ring * (0.25 + 0.75 * swirl * swirl) *
+                         mix(0.25, 1.0, clamp(pc.baseColor.a, 0.0, 1.0));
+            causticAdd = mix(sunCol, sunCol * vec3(0.70, 0.96, 1.0), 0.70) * (caus * 0.25) * sunSpot;
+        }
+    } else {
+        float base = exp(-max(p.y, 0.0) / 0.04);
+        ao *= mix(1.0, 0.72, base);
+        sunSpot *= 0.60;
+    }
+
+    vec3 directSun = sunCol * 1.35;
+    vec3 diffuse = albedo * (directSun * (nDotL * sunSpot * sunShadow) / PI + hemi * 0.55) * ao;
+    diffuse += albedo * causticAdd * ao;
+
+    vec3 F0 = (kind == 1) ? vec3(0.050) : vec3(0.035);
+    vec3 Fv = fresnelSchlick(nDotV, F0);
+    vec3 R = reflect(d, n);
+    // Rough surfaces sample a blurrier environment mip so the glossy varnish
+    // reflects the room light as a soft sheen.
+    vec3 envRefl = gcEnvRadianceLod(R, sunDir, roughness * 13.0);
+    float reflWeight = (kind == 1) ? 0.28 : 0.25;
+    vec3 specular = envRefl * Fv * (reflWeight * ao);
+
+    vec3 H = normalize(V + sunDir);
+    float nDotH = max(dot(n, H), 0.0);
+    float vDotH = max(dot(V, H), 0.0);
+    float D = distributionGGX(nDotH, roughness);
+    float G = geometrySmith(nDotV, nDotL, roughness);
+    vec3 F = fresnelSchlick(vDotH, F0);
+    vec3 specDirect = (D * G * F) / max(4.0 * nDotV * nDotL, 1.0e-4) *
+                      (sunCol * 0.018) * (nDotL * sunSpot * sunShadow);
+    return diffuse + specular + specDirect;
+}
+
+// Deterministic DSDF ray-sum for one spectral IOR channel. Every interface
+// splits the path into its Dirac reflection and Dirac refraction lobes with
+// exact dielectric Fresnel weights; an explicit stack keeps the loop
+// non-recursive. `mode`: 0 = full DSDF, 1 = delta-BRDF only, 2 = delta-BTDF only.
+vec3 gcTraceChannel(vec3 ro, vec3 rd, float glassIor, int mode) {
+    vec3 sunDir = normalize(scene.lightPosition.xyz);
+    float fill = clamp(pc.baseColor.a, 0.0, 1.0);
+    float waterY = GC_CAVITY_BASE + fill * (GC_CUP_H - GC_CAVITY_BASE - 0.004);
+    vec3 waterTint = clamp(pc.baseColor.rgb, vec3(0.04), vec3(1.0));
+    vec3 waterSigma = -log(waterTint) / max(pc.attenuationDistance, 0.04);
+    vec3 glassSigma = GC_GLASS_SIGMA_BASE * max(pc.thicknessScale, 0.0);
+    float waterScatter = clamp(pc.transmission, 0.0, 1.0);
+
+    bool allowRefl = (mode != 2);
+    bool allowTrans = (mode != 1);
+    float minWeight = (mode == 0) ? 0.012 : 0.004;
+
+    vec3 stO[GC_MAX_STACK];
+    vec3 stD[GC_MAX_STACK];
+    vec3 stW[GC_MAX_STACK];
+    int stM[GC_MAX_STACK];
+    int stL[GC_MAX_STACK];
+    int sp = 0;
+    stO[0] = ro;
+    stD[0] = rd;
+    stW[0] = vec3(1.0);
+    stM[0] = GC_AIR;
+    stL[0] = 0;
+    sp = 1;
+
+    vec3 accum = vec3(0.0);
+    int guard = 0;
+    while (sp > 0 && guard < 64) {
+        --sp;
+        vec3 w = stW[sp];
+        if (max(w.r, max(w.g, w.b)) < minWeight) {
+            continue;
+        }
+        ++guard;
+        vec3 o = stO[sp];
+        vec3 d = stD[sp];
+        int med = stM[sp];
+        int lvl = stL[sp];
+
+        vec3 p = vec3(0.0);
+        vec3 Ng = vec3(0.0, 1.0, 0.0);
+        int nextM = GC_AIR;
+        float nCur = 1.0;
+        float nNext = 1.0;
+        bool haveInterface = false;
+
+        if (med == GC_AIR) {
+            vec3 en;
+            int ekind;
+            float tExt = gcTraceExternal(o, d, en, ekind);
+            float tMaxCup = (tExt > 0.0) ? min(tExt, 2.5) : 2.5;
+            float tCup = -1.0;
+            if (gcRayHitsCupBounding(o, d)) {
+                tCup = gcTraceAirToCup(o, d, waterY, tMaxCup);
+            }
+            if (tCup > 0.0 && (tExt < 0.0 || tCup < tExt)) {
+                p = o + d * tCup;
+                // Decide which solid the air ray entered from the relative SDF
+                // distances: robust even for grazing rays where a ray-direction
+                // probe would barely penetrate the surface.
+                float sdG = gcSdGlass(p);
+                float sdW = gcSdWater(p, waterY);
+                nextM = (sdW < sdG) ? GC_WATER : GC_GLASS;
+                Ng = (nextM == GC_WATER) ? gcNormalWater(p, waterY) : gcNormalGlass(p);
+                nCur = 1.0;
+                nNext = (nextM == GC_WATER) ? GC_WATER_IOR : glassIor;
+                haveInterface = true;
+            } else {
+                if (tExt > 0.0) {
+                    accum += w * gcShadeExternal(o + d * tExt, d, en, ekind, sunDir, tExt);
+                } else {
+                    accum += w * gcEnvRadiance(d, sunDir);
+                }
+                continue;
+            }
+        } else if (med == GC_GLASS) {
+            float tSeg = 0.0;
+            bool hit = false;
+            for (int i = 0; i < 34; ++i) {
+                vec3 q = o + d * tSeg;
+                float sd = gcSdGlass(q);
+                if (sd > -GC_HIT_EPS) {
+                    hit = true;
+                    break;
+                }
+                tSeg += max(-sd * 0.85, 0.00012);
+                if (tSeg > 0.40) {
+                    break;
+                }
+            }
+            if (!hit) {
+                continue;
+            }
+            w *= exp(-glassSigma * tSeg);
+            if (max(w.r, max(w.g, w.b)) < minWeight) {
+                continue;
+            }
+            p = o + d * tSeg;
+            // Gradient of the current medium points outward into the next
+            // medium; probe along the normal instead of the ray direction so
+            // even grazing exits classify reliably.
+            Ng = gcNormalGlass(p);
+            nextM = gcMediumAt(p + Ng * GC_PROBE, waterY);
+            if (nextM == GC_GLASS) {
+                nextM = gcMediumAt(p + Ng * (GC_PROBE * 3.0), waterY);
+            }
+            if (nextM == GC_GLASS) {
+                nextM = gcMediumAt(p + d * (GC_PROBE * 2.0), waterY);
+            }
+            if (nextM == GC_GLASS) {
+                nextM = GC_AIR;
+            }
+            nCur = glassIor;
+            nNext = (nextM == GC_WATER) ? GC_WATER_IOR : 1.0;
+            haveInterface = true;
+        } else {
+            float tSeg = 0.0;
+            bool hit = false;
+            for (int i = 0; i < 34; ++i) {
+                vec3 q = o + d * tSeg;
+                float sd = gcSdWater(q, waterY);
+                if (sd > -GC_HIT_EPS) {
+                    hit = true;
+                    break;
+                }
+                tSeg += max(-sd * 0.85, 0.00012);
+                if (tSeg > 0.40) {
+                    break;
+                }
+            }
+            if (!hit) {
+                continue;
+            }
+            if (waterScatter > 0.001) {
+                float sigmaAvg = dot(waterSigma, vec3(1.0 / 3.0));
+                float sf = (1.0 - exp(-sigmaAvg * tSeg)) * waterScatter;
+                vec3 sl = mix(scene.pbrGroundAmbient.rgb, scene.pbrSkyAmbient.rgb, 0.72) * 1.15 +
+                          gcSunColor(sunDir) * (0.10 / PI);
+                accum += w * waterTint * sl * (sf * 0.50);
+            }
+            w *= exp(-waterSigma * tSeg);
+            if (max(w.r, max(w.g, w.b)) < minWeight) {
+                continue;
+            }
+            p = o + d * tSeg;
+            Ng = gcNormalWater(p, waterY);
+            nextM = gcMediumAt(p + Ng * GC_PROBE, waterY);
+            if (nextM == GC_WATER) {
+                nextM = gcMediumAt(p + Ng * (GC_PROBE * 3.0), waterY);
+            }
+            if (nextM == GC_WATER) {
+                nextM = gcMediumAt(p + d * (GC_PROBE * 2.0), waterY);
+            }
+            if (nextM == GC_WATER) {
+                nextM = GC_AIR;
+            }
+            nCur = GC_WATER_IOR;
+            nNext = (nextM == GC_GLASS) ? glassIor : 1.0;
+            haveInterface = true;
+        }
+
+        if (!haveInterface) {
+            continue;
+        }
+
+        // N always faces the incident medium (dot(d, N) < 0).
+        vec3 N = (dot(d, Ng) > 0.0) ? -Ng : Ng;
+        float cosI = clamp(-dot(d, N), 0.0, 1.0);
+        float eta = nCur / nNext;
+        float sinT2 = eta * eta * max(1.0 - cosI * cosI, 0.0);
+        bool tir = sinT2 >= 1.0;
+        float F = 1.0;
+        if (!tir) {
+            float cosT = sqrt(max(1.0 - sinT2, 0.0));
+            float rs = (nCur * cosI - nNext * cosT) / max(nCur * cosI + nNext * cosT, 1.0e-5);
+            float rp = (nNext * cosI - nCur * cosT) / max(nNext * cosI + nCur * cosT, 1.0e-5);
+            F = clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0);
+        }
+
+        if (allowRefl && lvl < 5) {
+            vec3 rw = w * F;
+            if (max(rw.r, max(rw.g, rw.b)) >= minWeight && sp < GC_MAX_STACK) {
+                vec3 R = normalize(reflect(d, N));
+                stO[sp] = p + N * GC_RAY_OFFSET;
+                stD[sp] = R;
+                stW[sp] = rw;
+                stM[sp] = med;
+                stL[sp] = lvl + 1;
+                ++sp;
+            }
+        }
+        if (allowTrans && !tir && lvl < 5) {
+            vec3 tw = w * (1.0 - F);
+            if (max(tw.r, max(tw.g, tw.b)) >= minWeight) {
+                vec3 T = normalize(refract(d, N, eta));
+                // The outer bottom of the cup rests directly on the table top
+                // (zero air gap): transmit onto the wood surface instead of
+                // spawning a ray inside the table volume.
+                if (med == GC_GLASS && nextM == GC_AIR && Ng.y < -0.5 && p.y <= GC_TABLE_Y + 0.0025) {
+                    vec3 tp = vec3(p.x, GC_TABLE_Y, p.z);
+                    accum += tw * gcShadeExternal(tp, T, vec3(0.0, 1.0, 0.0), 1, sunDir, 0.5);
+                } else if (sp < GC_MAX_STACK) {
+                    stO[sp] = p - N * GC_RAY_OFFSET;
+                    stD[sp] = T;
+                    stW[sp] = tw;
+                    stM[sp] = nextM;
+                    stL[sp] = lvl + 1;
+                    ++sp;
+                }
+            }
+        }
+    }
+    return accum;
+}
+
+vec3 gcShadeGlassCupRay(vec3 ro, vec3 rd) {
+    vec3 sunDir = normalize(scene.lightPosition.xyz);
+    int mode = int(clamp(pc.specular, 0.0, 2.0) + 0.5);
+    float glassIor = clamp(pc.ior, 1.05, 2.2);
+    float dispersion = clamp(pc.dispersion, 0.0, 0.08);
+
+    if (!gcRayHitsCupBounding(ro, rd)) {
+        vec3 n;
+        int kind;
+        float t = gcTraceExternal(ro, rd, n, kind);
+        if (t > 0.0) {
+            return gcShadeExternal(ro + rd * t, rd, n, kind, sunDir, t);
+        }
+        return gcEnvRadiance(rd, sunDir);
+    }
+
+    // Trace one channel per spectral IOR around the base index (R slightly
+    // lower, B slightly higher). A dynamic loop keeps a single copy of the
+    // DSDF tracer in the compiled shader, which avoids large inlined code.
+    int channels = (dispersion > 1.0e-4) ? 3 : 1;
+    vec3 result = vec3(0.0);
+    for (int c = 0; c < channels; ++c) {
+        float scale = 1.0;
+        if (channels == 3) {
+            scale = (c == 0) ? (1.0 - dispersion) : ((c == 1) ? 1.0 : (1.0 + dispersion));
+        }
+        vec3 col = gcTraceChannel(ro, rd, glassIor * scale, mode);
+        if (channels == 1) {
+            result = col;
+        } else {
+            result[c] = col[c];
+        }
+    }
+    return result;
+}
+
+// Adaptive 4x rotated-grid supersampling (RGSS): pixels whose camera ray can
+// touch the glass cup (checked against an enlarged bounding sphere that also
+// covers the silhouette) average four sub-pixel rays built from the
+// screen-space ray differentials, keeping the rim, waterline, base and
+// dispersion fringes crisp. The rest of the studio scene shades once per pixel.
+vec3 gcShadeGlassCupScene(vec3 ro, vec3 rd, vec3 rayDx, vec3 rayDy) {
+    int samples = gcRayHitsCupSphere(ro, rd, 0.095) ? 4 : 1;
+    vec3 acc = vec3(0.0);
+    for (int s = 0; s < samples; ++s) {
+        vec2 o = vec2(0.0);
+        if (samples > 1) {
+            if (s == 0) {
+                o = vec2(-0.375, -0.125);
+            } else if (s == 1) {
+                o = vec2(0.125, -0.375);
+            } else if (s == 2) {
+                o = vec2(0.375, 0.125);
+            } else {
+                o = vec2(-0.125, 0.375);
+            }
+        }
+        acc += gcShadeGlassCupRay(ro, normalize(rd + rayDx * o.x + rayDy * o.y));
+    }
+    return acc / float(samples);
 }
 
 vec3 shadePbr(vec3 worldPosition, vec3 geometricNormal, vec3 viewDir, vec3 lightDir, vec3 sunDir) {
@@ -911,7 +1947,12 @@ void main() {
         vec3 toLight = scene.lightPosition.xyz - vWorldPosition;
         vec3 lightDir = normalize(toLight);
         vec3 viewDir = normalize(scene.cameraPosition.xyz - vWorldPosition);
-        if ((pc.materialFlags & MATERIAL_PBR_WATER_POOL) != 0) {
+        if ((pc.materialFlags & MATERIAL_PBR_GLASS_DSDF) != 0) {
+            vec3 rayDir = normalize(vWorldPosition - scene.cameraPosition.xyz);
+            vec3 rayDx = dFdx(rayDir);
+            vec3 rayDy = dFdy(rayDir);
+            color = gcShadeGlassCupScene(scene.cameraPosition.xyz, rayDir, rayDx, rayDy);
+        } else if ((pc.materialFlags & MATERIAL_PBR_WATER_POOL) != 0) {
             color = shadePoolWater(vWorldPosition, viewDir, lightDir, lightDir);
         } else if ((pc.materialFlags & MATERIAL_PBR_POOL_TILES) != 0) {
             color = shadePoolInterior(vWorldPosition, normal, viewDir, lightDir);

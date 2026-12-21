@@ -57,6 +57,10 @@ constexpr float kCopingTopY = 0.024f;
 
 constexpr float kMinEyeHeight = 0.20f;
 constexpr float kDeckCrossY = 0.10f;
+// Free camera never rests inside this thin band around the water plane: the
+// first-person eye snaps across it in one step so the water surface is never
+// clipped by the projection near plane while crossing between air and water.
+constexpr float kWaterlineGuard = 0.005f;
 constexpr float kFreeCamMaxY = 3.6f;
 constexpr float kWideHalfX = 9.5f;
 constexpr float kWideHalfZ = 7.5f;
@@ -160,6 +164,20 @@ void clampFreeCameraPos(fw::Vec3& p) {
     } else {
         p.x = std::clamp(p.x, -kWideHalfX, kWideHalfX);
         p.z = std::clamp(p.z, -kWideHalfZ, kWideHalfZ);
+    }
+}
+
+void keepEyeOffWaterline(fw::Vec3& p, float previousY) {
+    if (std::fabs(p.y - kPoolWaterY) >= kWaterlineGuard) {
+        return;
+    }
+    const float deltaY = p.y - previousY;
+    if (deltaY > 1.0e-6f) {
+        p.y = kPoolWaterY + kWaterlineGuard;
+    } else if (deltaY < -1.0e-6f) {
+        p.y = kPoolWaterY - kWaterlineGuard;
+    } else {
+        p.y = (previousY >= kPoolWaterY) ? kPoolWaterY + kWaterlineGuard : kPoolWaterY - kWaterlineGuard;
     }
 }
 
@@ -293,7 +311,11 @@ void buildGeometry(AppState& state) {
                                      {base, base + 1, base + 2, base, base + 2, base + 3});
     };
     const float yb = kPoolBottomY;
-    const float yw = kPoolWaterY;
+    // Extend the tile walls up to the deck plane (y = 0). The 10 cm band
+    // between the waterline (-0.10 m) and the deck is visible when the eye is
+    // near or just above the water surface; stopping the walls at the
+    // waterline used to leave a see-through gap while crossing the surface.
+    const float yw = 0.0f;
     const float xw = kPoolHalfX;
     const float zw = kPoolHalfZ;
     const float nPosX[3] = {1.0f, 0.0f, 0.0f};
@@ -379,6 +401,7 @@ FW_APP_EXPORT bool fwAppInit(const fw::EngineApi* api, void** outState) {
     if (const char* v = std::getenv("WP_UPOSY")) state->underwaterPos.y = static_cast<float>(std::atof(v));
     if (const char* v = std::getenv("WP_UPOSZ")) state->underwaterPos.z = static_cast<float>(std::atof(v));
     clampFreeCameraPos(state->underwaterPos);
+    keepEyeOffWaterline(state->underwaterPos, state->underwaterPos.y);
     updateHudLines(*state);
 
     if (api->setWindowTitle != nullptr) {
@@ -469,6 +492,7 @@ FW_APP_EXPORT void fwAppFrame(void* opaqueState, const fw::FrameInfo* info, fw::
         // Free camera: swim across the water surface freely. W/S follow the
         // full look direction (look up + W rises out of the water), A/D strafe
         // horizontally, E/Q move world-up/down, Shift boosts, wheel dolly.
+        const float previousY = state->underwaterPos.y;
         const float cp = std::cos(state->underwaterPitch);
         const float sp = std::sin(state->underwaterPitch);
         const fw::Vec3 forward = {std::sin(state->underwaterYaw) * cp, sp, std::cos(state->underwaterYaw) * cp};
@@ -484,6 +508,7 @@ FW_APP_EXPORT void fwAppFrame(void* opaqueState, const fw::FrameInfo* info, fw::
             state->underwaterPos = state->underwaterPos + forward * (input.scrollDelta * 0.35f);
         }
         clampFreeCameraPos(state->underwaterPos);
+        keepEyeOffWaterline(state->underwaterPos, previousY);
     } else {
         if (input.scrollDelta != 0.0f) {
             state->distance = std::clamp(state->distance * std::exp(-input.scrollDelta * 0.12f), 6.0f, 18.0f);
@@ -516,7 +541,17 @@ FW_APP_EXPORT void fwAppFrame(void* opaqueState, const fw::FrameInfo* info, fw::
         };
         view = fw::lookAt(eye, target, {0.0f, 1.0f, 0.0f});
     }
-    const fw::Mat4 projection = fw::perspective(fw::radians(cameraFov), aspectValue, 0.05f, 400.0f);
+    // Free-camera near plane: shrink it when the eye approaches the water
+    // plane so the water surface is never clipped away near the camera while
+    // crossing the interface (which otherwise leaves a sky/floor hole).
+    // keepEyeOffWaterline() guarantees |eye.y - waterY| >= kWaterlineGuard,
+    // and this near plane stays well below that distance.
+    float nearPlane = 0.05f;
+    if (state->underwater) {
+        const float surfaceDist = std::fabs(eye.y - kPoolWaterY);
+        nearPlane = std::clamp(surfaceDist * 0.30f, 0.002f, 0.05f);
+    }
+    const fw::Mat4 projection = fw::perspective(fw::radians(cameraFov), aspectValue, nearPlane, 400.0f);
     const fw::Mat4 viewProj = projection * view;
 
     const fw::Vec3 sun = sunDirection(state->sunElevation, state->sunAzimuth);

@@ -52,32 +52,13 @@ def main() -> None:
                      horizon[None, None, :] * (1.0 - below[..., None]) +
                      ground[None, None, :] * below[..., None])
 
-    # Fractal cloud field, periodic in longitude.
-    cloud = (
-        periodic_value_noise(16, 8, 4) * 0.50 +
-        periodic_value_noise(32, 16, 5) * 0.28 +
-        periodic_value_noise(64, 32, 6) * 0.15 +
-        periodic_value_noise(128, 64, 7) * 0.07
-    )
-    cloud_band = smoothstep(0.0, 0.02, 0.5 - v) * (1.0 - smoothstep(0.40, 0.5, 0.5 - v))
-    cloud_mask = smoothstep(0.42, 0.62, cloud) * cloud_band
-    cloud_mask = np.clip(cloud_mask * 0.95, 0.0, 0.95)[..., None]
-
-    cloud_color = np.array([0.96, 0.97, 1.0], dtype=np.float32)[None, None, :]
-    color = color * (1.0 - cloud_mask) + cloud_color * cloud_mask
-
-    # Warm haze near the horizon.
+    # Warm haze near the horizon. The sky is kept as a clean gradient with no
+    # cloud layer: the previous coarse equirect cloud field produced a giant
+    # rectangular white patch ("white box") in the terrain scene's sky, and
+    # the dynamic sun glow is already added in real time by shaders/sky.frag.
     horizon_haze = np.exp(-((v - 0.5) / 0.035) ** 2)
     color = color * (1.0 - 0.06 * horizon_haze[..., None]) + np.array([1.0, 0.86, 0.64], dtype=np.float32)[
         None, None, :] * (0.06 * horizon_haze[..., None])
-
-    # A soft baked sun highlight; the shader adds the crisp sun glow on top.
-    sun_u, sun_v = 0.68, 0.37
-    du = np.minimum(np.abs(u - sun_u), 1.0 - np.abs(u - sun_u))
-    dv = v - sun_v
-    angle = np.sqrt((du * 2.0) ** 2 + dv ** 2)
-    glow = np.exp(-(angle / 0.035) ** 2)
-    color = color + np.array([1.0, 0.90, 0.72], dtype=np.float32)[None, None, :] * (glow * 0.35)[..., None]
 
     color = np.clip(color, 0.0, 1.0)
     image = Image.fromarray((color * 255.0).astype(np.uint8), mode="RGB")
