@@ -129,6 +129,14 @@ requirements are listed below.
     original implementations in shaders/scene.frag and
     projects/glass_cup/src/App.cpp.
 
+11. BVH Ray-Traced Gallery scene (original work)
+    The bvh_scene gallery geometry, materials, light sources, CPU SAH BVH
+    builder, packed BVH data texture and GPU ray tracer are original runtime
+    implementations in projects/bvh_scene/src/App.cpp and shaders/scene.frag.
+    No external models, textures or third-party imagery are used. Dedicated to
+    the public domain under CC0 1.0
+    (https://creativecommons.org/publicdomain/zero/1.0/).
+
 The generated sky texture (assets/textures/day_sky.png) is produced by this
 project's tools/generate_sky.py and contains no third-party imagery. The cloud
 sky backdrop and volumetric scattering code in shaders/cloud.frag are original

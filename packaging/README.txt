@@ -7,6 +7,7 @@ Vulkan Solar System / Terrain Forest / Volumetric Clouds / Whale Girl / DSDF Gla
 - 基于 Walt Disney Animation Studios（WDAS）真实体积云数据集的 PBR 体积云（250×170×307 三维密度纹理；Beer-Lambert 消光、双叶 HG 相位、太阳步进阴影、多重散射近似、深蓝天空背景）
 - RDR2 风格程序化体积云 + 运行时双层天气模拟 + 物理天空（SIGGRAPH 2019 / EGSR 2020）：CPU 双层 2D 天气模拟（`WeatherSimulation`，128×128 周期网格 10 Hz：气压梯度风 + 摩擦入流 + 平流/扩散 + 辐合上升 + 凝结/蒸发/降水 + 低压反馈 + 高层水汽抬升/风切变，局部水汽源生成稀疏局部云团与大片晴空间隙），输出动态 RGBA8 天气图（覆盖/云型/湿度/风切变，双纹理 ping-pong + GPU mip 链，scene-set binding 4）；4 种云型预设（局部积云 / 层云-层积云 / 浓积云 / 积雨云，云壳 1.2–5.2 / 0.8–3.0 / 1.1–6.8 / 1.0–9.2 km）+ 高度梯度 + 128³ Perlin-Worley 形状 / 64³ Worley 细节 3D 噪声 + 风切变倾斜/湿度增厚；物理天空按 Hillaire EGSR 2020 实现：Rayleigh/Mie/臭氧介质、256×64 透射率 LUT、32×32 多次散射 LUT（Ψms）、每帧 192×108 Sky-View LUT，太阳圆盘逐像素按透射率合成、云层按高度采样太阳透射率（日落红化）与物理天空/地面环境光；**物理 LUT 空气透视**（地面 = Sky-View 入射散射 + 透射率 × 局部地面；云层按首个云命中深度用透射率 LUT 衰减 + Sky-View 前缀散射/云遮蔽补偿，向下射线回退 8 步介质积分）；解析盒式滤波抗锯齿棋盘地面 + 云影；全分辨率低空 / 高空半分辨率 RGBA16F + 全分辨率地面感知 Catmull-Rom 双三次合成按海拔自动切换；IGN 抖动与距离自适应步进（入云回退 + 粗 LOD 自阴影）；第一人称飞行 + 1–5 海拔预设 + 4 时间/天气预设；中画质约 82–156 FPS（高空半分辨率约 103 FPS）
 - DSDF 狄拉克δ分布玻璃杯（glass_cup）：白色墙壁的小屋内，一张三拼胡桃木板桌（高对比木纹 + 板缝 + 裙板/桌腿）上放着一只盛水玻璃杯 —— 每个空气/玻璃/水界面都是精确 Fresnel 加权的 δ-BRDF 镜面反射 + δ-BTDF Snell 折射，显式栈确定性追踪多界面路径和（最多 5 层界面事件、全反射、Beer-Lambert 玻璃/水体吸收、可选体积散射、R/G/B 三通道色散）；解析 SDF 圆角玻璃杯壳 + 水柱 + 木桌 + 白色房间（白色灰泥上墙、白色护墙板/腰线/踢脚线、黑白棋盘格立体瓷砖地面（倒角斜边/凹缝勾缝/抛光反射）、后墙唯一一扇 2×3 格白框窗户与窗外程序化蓝天白云/山丘/树篱、带窗棂阴影的窗格阳光光斑）；支持完整 DSDF / 仅反射 / 仅折射、3 组光照预设、水位/玻璃 IOR/色散/曝光调节与轨道相机；约 91 FPS
+- BVH 实时光线追踪展厅（bvh_scene）：App 在 CPU 上运行时生成 152 个图元（球/盒/圆柱/三角晶体）+ 31 种材质 + 6 个光源（3 个矩形面光源 + 3 个悬挂脉冲球灯），12 桶 SAH BVH（143 节点 / 72 叶 / 深度 9，约 0.1 ms）紧凑打包为 128×128 RGBA8 动态数据纹理；GPU 显式栈 BVH 遍历 + NEE 软阴影直接光照 + 金属/棋盘抛光地砖反射 + 玻璃 Fresnel 反射/折射/全反射（深度 ≤2）；支持暖光画廊/霓虹夜展/冷白日光三组预设、完整光追/仅直接光/暴力遍历对比、1x–4x 旋转栅格抗锯齿与半透明 HUD 面板；约 22 FPS
 - 鲸鱼女孩（大肥鱼 v2）PBR 渲染演示：151,217 三角形蒙皮模型、63 根骨骼、CPU 线性混合蒙皮 + 动作/待机、可选骨架叠加显示、Cook-Torrance GGX PBR（反照率/法线/粗糙度/金属度贴图）；角色站在 240 m 棋盘平面上，使用普通平行光太阳 + 半球环境光 + 渐变天空，柔和接触阴影（不做体积渲染）
 - 场景模板与独立 exe 示例
 
@@ -25,6 +26,7 @@ MSAA 和热重载。本目录是便携式发布包，解压后即可运行。
 - start-rdr2_clouds.cmd      RDR2 风格程序化体积云 + 物理大气（SIGGRAPH 2019 / EGSR 2020）
 - start-whale_girl.cmd       鲸鱼女孩 PBR 渲染演示（棋盘地面 + 动画骨架）
 - start-glass_cup.cmd        DSDF 狄拉克δ分布玻璃杯（桌面玻璃杯与水体）
+- start-bvh_scene.cmd        BVH 实时光线追踪展厅（多物体 · 多光源 · SAH BVH）
 - start-standalone.cmd       独立 exe 示例（StandaloneDemo.exe）
 
 也可以直接运行：
@@ -36,6 +38,7 @@ MSAA 和热重载。本目录是便携式发布包，解压后即可运行。
   VulkanFramework.exe --project rdr2_clouds
   VulkanFramework.exe --project whale_girl
   VulkanFramework.exe --project glass_cup
+  VulkanFramework.exe --project bvh_scene
   StandaloneDemo.exe
 
 若直接运行，程序会在自身目录寻找 shaders/ 与 assets/。
@@ -148,6 +151,20 @@ O                自动环绕开 / 关
 R                重置相机、水位、模式、光照与材质参数
 F5 / F6          重编译 shader / 重载场景 DLL
 
+BVH 实时光线追踪展厅操作
+-----------------------
+鼠标左键拖拽     环绕展厅               滚轮  缩放（1.8 - 6.0 m）
+W / A / S / D    水平平移观察点（Shift 加速）
+1 / 2 / 3        光照预设：暖光画廊 / 霓虹夜展 / 冷白日光
+T                循环切换光照预设（重新上传灯光/发光材质数据）
+M                渲染模式：完整光追 (BVH) / 仅直接光 + 软阴影 / 暴力遍历对比
+A                循环抗锯齿超采样：1x / 2x / 4x
+Space            暂停 / 继续悬挂球灯呼吸脉冲
+O                自动环绕开 / 关
+[ / ]            降低 / 提高曝光
+R                重置相机、光照预设、渲染模式与 AA
+F5 / F6          重编译 shader / 重载场景 DLL
+
 场景模板 / Standalone 操作
 --------------------------
 鼠标拖拽旋转、滚轮缩放、Space 暂停。
@@ -162,8 +179,9 @@ volumetric_clouds.dll      体积云热重载项目
 rdr2_clouds.dll            RDR2 风格程序化体积云热重载项目
 whale_girl.dll             鲸鱼女孩 PBR 棋盘舞台热重载项目
 glass_cup.dll              DSDF 狄拉克δ分布玻璃杯热重载项目
+bvh_scene.dll              BVH 实时光线追踪展厅热重载项目（运行时 SAH BVH）
 StandaloneDemo.exe         独立可执行项目（内置场景，无 DLL）
-shaders/                   GLSL 源码（cloud.frag 为 WDAS 体积云，rdr2_clouds.frag 为 RDR2 风格云 + 物理大气，sky_view_lut.frag 为动态 Sky-View LUT，atmosphere_common.glsl 为共享大气模型，scene.frag 含 GGX PBR、水体 PBR 与 DSDF 玻璃杯多界面光线追踪）
+shaders/                   GLSL 源码（cloud.frag 为 WDAS 体积云，rdr2_clouds.frag 为 RDR2 风格云 + 物理大气，sky_view_lut.frag 为动态 Sky-View LUT，atmosphere_common.glsl 为共享大气模型，scene.frag 含 GGX PBR、水体 PBR、DSDF 玻璃杯与 BVH 实时光线追踪）
 assets/textures/           行星纹理、草地纹理、程序化天空
 assets/disney_cloud/       WDAS 云密度三维纹理（wdas_cloud_eighth_density.r8v）与版权说明
 assets/rdr2_clouds/        程序化云与大气资源：shape_noise.v4d (128³ RGBA)、detail_noise.v4d (64³ RGBA)、atmosphere_lut.h2d (512×64 RGBA16F 透射率/多次散射 LUT)；weather.png / weather_preview.jpg 为静态参考基线（运行时不加载，天气图由 WeatherSimulation 动态生成并上传为 128×128 RGBA8 动态纹理）
@@ -181,6 +199,7 @@ volumetric_clouds.png      体积云截图
 rdr2_clouds.png            RDR2 风格程序化体积云 + 物理大气截图
 whale_girl.png             鲸鱼女孩 PBR 棋盘舞台截图
 glass_cup.png              DSDF 狄拉克δ分布玻璃杯截图
+bvh_scene.png              BVH 实时光线追踪展厅截图
 BUILD_INFO.txt             构建信息
 THIRD_PARTY_NOTICES.txt    第三方许可证说明
 
@@ -251,6 +270,9 @@ Visual Studio），普通玩家无需使用。请保留所有项目 DLL。
   腰线/踢脚线）、黑白棋盘格立体瓷砖地面、单扇木框窗与窗外程序化庭院景色为
   shaders/scene.frag 与 projects/glass_cup/src/App.cpp 的原创实现，不含第三方
   图像或模型。
+- BVH 实时光线追踪展厅（bvh_scene）：全部场景几何、材质、光源、SAH BVH 构建、
+  BVH 数据纹理打包与 GPU 光线追踪均为 projects/bvh_scene/src/App.cpp 与
+  shaders/scene.frag 的原创运行时实现，不使用任何外部模型或贴图，CC0。
 
 排错
 ----
@@ -258,7 +280,7 @@ Visual Studio），普通玩家无需使用。请保留所有项目 DLL。
 - 提示 Vulkan 设备初始化失败：更新显卡驱动，确认显卡支持 Vulkan 1.3。
 - 项目 DLL 缺失：确认 solar_system.dll / scene_template.dll /
   terrain_forest.dll / volumetric_clouds.dll / rdr2_clouds.dll / whale_girl.dll /
-  glass_cup.dll 与 exe 同目录。
+  glass_cup.dll / bvh_scene.dll 与 exe 同目录。
 - 编译器报错：检查 shaders/ 是否完整，或先用 F5 重建。
 - 如果杀毒软件拦截 glslc.exe，请将整个目录加入信任。
 

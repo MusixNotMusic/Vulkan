@@ -16,6 +16,7 @@
 | `stanford_dragon` | Stanford Dragon BRDF/BTDF PBR | DLL `stanford_dragon.dll` | 斯坦福龙 PBR：BRDF 反射 + BTDF 折射/厚度衰减/色散 + BSSRDF 次表面散射；4 材质预设 + 3 光照预设 + 棚拍环境 | [docs/stanford_dragon.md](stanford_dragon.md) | `docs/stanford_dragon.png`、`_brdf.png`、`_backlit.png`、`_bssrdf.png` |
 | `water_pool` | Water Pool BRDF/BTDF/BSSRDF PBR | DLL `water_pool.dll` | 石材甲板泳池：BRDF 水面反射 + BTDF 折射/马赛克池底/焦散/Beer-Lambert 吸收 + BSSRDF 体积散射；可穿越水面的自由视角（水下/水上连续过渡） | [docs/water_pool.md](water_pool.md) | `docs/water_pool.png`、`_brdf.png`、`_combined.png`、`_golden.png`、`_underwater.png`、`_surface_above.png`、`_surface_under.png` |
 | `glass_cup` | DSDF Glass Cup (Dirac Delta BRDF/BTDF) | DLL `glass_cup.dll` | DSDF 狄拉克δ分布玻璃杯：胡桃木三拼木板桌 + 盛水玻璃杯，δ-BRDF/δ-BTDF 精确 Fresnel 多界面路径和、全反射、玻璃/水吸收与体积散射、RGB 色散、解析 SDF 圆角杯壳/水柱、白色房间（白灰泥墙 + 白色护墙板/腰线/踢脚线 + 黑白棋盘格立体瓷砖地面（倒角/凹缝/抛光反射）+ 后墙唯一一扇 2×3 格白框窗与窗外程序化天空云朵山丘庭院）+ 窗外平行阳光（窗形光斑/窗棂阴影、胶囊杯影、动态青色焦散）、自适应 4× RGSS；约 91 FPS | [docs/glass_cup.md](glass_cup.md) | `docs/glass_cup.png`、`_room.png`、`_floor.png`、`_brdf_only.png`、`_btdf_only.png`、`_golden.png`、`_cool.png`、`_closeup.png`、`_dispersion.png` |
+| `bvh_scene` | BVH Ray-Traced Gallery (Lights / Multi-Object) | DLL `bvh_scene.dll` | BVH 实时光线追踪展厅：App 运行时程序化生成 152 图元（球/盒/圆柱/三角晶体）+ 31 材质 + 6 光源（3 个矩形面光源 + 3 个悬挂脉冲球灯），12 桶 SAH BVH（143 节点/72 叶/深度 9，约 0.1 ms）打包为 128×128 RGBA8 动态数据纹理；GPU 显式栈 BVH 遍历 + NEE 软阴影（顶灯槽/冷蓝后窗/暖橙左窗/三色球灯）+ 金属/棋盘地面反射 + 玻璃 Fresnel 反射/折射/全反射（深度 ≤2）；三组光照预设、完整/仅直接光/暴力遍历对比、1x–4x 旋转栅格 AA；约 22 FPS | [docs/bvh_scene.md](bvh_scene.md) | `docs/bvh_scene.png`、`_neon.png`、`_daylight.png`、`_direct.png`、`_alt.png`、`_top.png` |
 | —（独立 exe） | Standalone Demo | `StandaloneDemo.exe` | 独立可执行模板：场景代码直接链接 `engine_core`，不经过 DLL；演示自定义入口/独立 exe 形态 | [README](../README.md#新增一个独立-exe-项目) | `docs/standalone.png` |
 
 > `StandaloneDemo.exe` 不在 `projects/projects.manifest` 中；直接运行即可。
@@ -97,6 +98,15 @@
 - 操作：`1` 完整 DSDF / `2` 仅 δ-BRDF / `3` 仅 δ-BTDF；`T` 光照预设 暖光午后 / 金色黄昏 / 冷调天光；方向键调整太阳；`-`/`=` 水位、`I` 玻璃 IOR、`C` 色散、`[`/`]` 曝光；拖拽环绕、滚轮缩放（默认 `yaw 0.66, pitch 0.16, dist 0.82`）、`WASD` 平移、`Shift` 加速、`O` 自动环绕、`Space` 暂停水波/焦散、`R` 重置。
 - 调试环境变量：`GC_MODE`（0..2）、`GC_LIGHT`、`GC_FILL`、`GC_IOR`、`GC_DISP`、`GC_SCATTER`、`GC_ATTEN`、`GC_YAW`、`GC_PITCH`、`GC_DIST`、`GC_EXPO`、`GC_PANX`、`GC_PANZ`、`GC_TIME`、`GC_PAUSE`。
 - 文档与截图：[`docs/glass_cup.md`](glass_cup.md)；`docs/glass_cup.png`、`_room.png`、`_floor.png`、`_brdf_only.png`、`_btdf_only.png`、`_golden.png`、`_cool.png`、`_closeup.png`、`_dispersion.png`。
+
+### `bvh_scene` — BVH 实时光线追踪展厅
+- 场景：室内几何展厅（13×13×5.2 m）+ 中央大铬球、玻璃球/玻璃立方体（含发光内核）、八面体晶体与金尖塔、玫瑰金二十面体、堆叠立方体/彩色圆盘、约 30 个悬挂小球与地面陈设；棋盘抛光地砖（程序化黑白砖 + 石纹）、嵌板墙与网格天花、金属/玻璃/塑料/自发光材质；6 个显式光源：天花板灯槽、后墙冷蓝窗、左墙暖橙窗 3 个矩形面光源 + 琥珀/青/品红 3 个悬挂球灯（呼吸脉冲）。
+- 运行时 SAH BVH：`App.cpp` 生成 152 图元 / 31 材质 / 6 光源并在 CPU 构建 12 桶 SAH BVH（143 节点 / 72 叶 / 最大深度 9，约 0.1 ms），按节点/图元/材质/灯光紧凑打包进 128×128 RGBA8 动态数据纹理（`createDynamicTexture2D` 首次上传；切换预设 `updateDynamicTexture2D` 更新）：节点 4 texels、图元 5 texels、材质 6 texels、光源 7 texels。
+- GPU 光线追踪（`MATERIAL_PBR_BVH_SCENE = 1u << 13`）：显式栈 BVH 遍历（slab + 叶图元求交；阴影 any-hit 且玻璃不阻挡）；NEE 矩形面光源 2×2 固定采样软阴影 + 中心代表方向 GGX 高光，球灯解析投影面积；显式栈多分支反射/折射（深度 ≤2）：金属/光滑地面反射、玻璃精确 s/p Fresnel 反射 + 折射 + 全反射；`pattern` 黑白棋盘地砖/墙面嵌板/天花网格；1x/2x/4x 旋转栅格超采样；半透明 HUD 面板（overlay 网格）+ 描边文字。
+- 操作：`1`/`2`/`3` 或 `T` 切换光照预设 暖光画廊 / 霓虹夜展 / 冷白日光；`M` 循环 完整光追(BVH) / 仅直接光 + 软阴影 / 暴力遍历(无 BVH)；`A` 循环 AA 1x/2x/4x；`Space` 暂停灯光呼吸；`O` 自动环绕；拖拽旋转、滚轮缩放（1.8–6.0 m）、`WASD`/`Shift` 平移、`[`/`]` 曝光、`R` 重置。
+- 调试环境变量：`BVH_LIGHT`（0..2）、`BVH_RENDER`（0..2）、`BVH_AA`（1..4）、`BVH_YAW`、`BVH_PITCH`、`BVH_DIST`、`BVH_PANX`、`BVH_PANZ`、`BVH_EXPO`、`BVH_TIME`、`BVH_PAUSE`。
+- 性能：Release 1280×800 GTX 1650 关闭 VSync AA 1x 约 22 FPS（240 帧约 10.9 s）；AA 4x 约 5 FPS（文档截图使用）。
+- 文档与截图：[`docs/bvh_scene.md`](bvh_scene.md)；`docs/bvh_scene.png`、`_neon.png`、`_daylight.png`、`_direct.png`、`_alt.png`、`_top.png`。
 
 ### StandaloneDemo（独立 exe）
 - 不经过 DLL，直接链接 `engine_core` 的内置场景示例，适合需要自定义渲染管线/入口的项目。

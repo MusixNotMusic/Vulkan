@@ -1,4 +1,4 @@
-# Vulkan Multi-Project · Solar System · Terrain Forest · Volumetric Clouds · RDR2-Style Clouds · Whale Girl PBR · DSDF Glass Cup · Hot-Reload Framework
+# Vulkan Multi-Project · Solar System · Terrain Forest · Volumetric Clouds · RDR2-Style Clouds · Whale Girl PBR · DSDF Glass Cup · BVH Ray-Traced Gallery · Hot-Reload Framework
 
 ![solar system](docs/screenshot.png)
 
@@ -14,6 +14,7 @@
 - **RDR2 风格程序化体积云 + 运行时双层天气模拟 + 物理大气（SIGGRAPH 2019 / EGSR 2020）**：云层参照 *Creating the Atmospheric World of Red Dead Redemption 2: A Complete and Integrated Solution*（F. Bauer, Rockstar Games）实现——CPU **双层 2D 天气模拟**（`WeatherSimulation`，128×128 周期网格、10 Hz：气压梯度风 + 摩擦入流 + 平流/扩散 → 低层辐合上升 → 凝结/蒸发/降水 → 气压反馈 → 水汽抬升到高层 → 高层风切变/砧状云，局部水汽源维持稀疏云团与大片晴空间隙），输出动态 RGBA8 天气图（覆盖 / 云型 / 湿度 / 风切变，85 km 平铺，双层 ping-pong 动态纹理 + GPU 生成 mip 链，绑定 scene-set binding 4）；**4 种云型预设**（`C` 切换：局部积云 / 层云-层积云 / 浓积云 / 积雨云）控制云壳高度（0.8–3.0 km 至 1.0–9.2 km）、高度梯度与侵蚀；**可无缝平铺 3D 噪声**（128³ RGBA Perlin-Worley 形状体积 + 64³ RGBA Worley 细节侵蚀体积，`V4D1` 格式）；大气按 *A Scalable and Production Ready Sky and Atmosphere Rendering Technique*（S. Hillaire, EGSR 2020）实现——**物理 Rayleigh / Mie / 臭氧吸收介质** + **256×64 透射率 LUT** + **32×32 多次散射 LUT（Ψms 无限阶几何级数）** + 每帧 **192×108 Sky-View LUT（含 Mie 前向散射光晕与多次散射）**，太阳圆盘按透射率逐像素合成，云层在各高度采样真实太阳透射率（日落变红、高云仍受光）；**物理 LUT 空气透视**（地面由 Sky-View LUT 入射散射 + 透射率进行雾化补偿；云层按首个云命中深度查询透射率 LUT，向下被行星遮挡的射线回退到介质积分，并用 Sky-View 前缀散射填充云后天空，日出/日落与高空云海呈现真实的大气透视）；**低空自动全分辨率、高空（>6.6 km）自动半分辨率 RGBA16F 光线步进 + 全分辨率地面感知 Catmull-Rom 双三次上采样合成**（云↔空保持纯双三次平滑、仅坚硬地面边界做深度拒绝）、IGN 抖动 + 距离自适应步长 + **入云回退（backtrack）**、预取天气的粗 LOD 自阴影；海平面 6360 km **棋盘星球地面**（解析盒式滤波抗锯齿棋盘、云影、物理 LUT 空气透视）；镜头为第一人称自由飞行，支持 **`1`–`5` 海拔预设**（地面 40 m / 云底 1120 m / 云中 3100 m / 云顶 5500 m / 高空 9200 m）与 `Q`/`E` 连续升降；Release 中画质实测约 **82–156 FPS**（高空半分辨率约 103 FPS）
 - **鲸鱼女孩 PBR 渲染演示（棋盘地面 + 动画骨架）**：从开源项目 [azwosile/DeepSeek-whale-girl-3D](https://github.com/azwosile/DeepSeek-whale-girl-3D) 的 `FISH2_rig_r002.blend` 导出蒙皮模型（151,217 tris / 63 骨骼 / 228 帧动作）；CPU 线性混合蒙皮 + 全骨骼叠加可视化；**Cook-Torrance GGX PBR**（反照率 + 法线 + 粗糙度 + 金属度贴图），普通平行光太阳 + 半球环境光 + ACES 色调映射；角色站在 **240 m 重复棋盘平面** 上（程序化 PBR 棋盘贴图、柔和接触阴影、程序化渐变天空；**不做体积渲染**）
 - **DSDF 狄拉克δ分布玻璃杯（`glass_cup`）**：一间白色墙壁的小屋里，胡桃木三拼木板桌上放着一只盛水的玻璃杯，用 **DSDF（Dirac-delta Scattering Distribution）** 处理复杂玻璃表面——每个空气/玻璃/水界面都由精确 Fresnel 加权的 δ-BRDF 镜面反射与 δ-BTDF Snell 折射组成，显式栈确定性追踪多界面路径和（≤5 层、全反射、Beer-Lambert 玻璃/水体吸收与可选体积散射、RGB 三通道色散）；解析 SDF 圆角玻璃杯壳 + 水柱 + 三拼胡桃木板桌（板缝/裙板/桌腿，清晰木纹）+ 白色房间（白色灰泥墙、白色护墙板/腰线/踢脚线、**黑白棋盘格立体瓷砖地面**（倒角斜边法线/凹缝勾缝/抛光黑砖与大理石白砖/清漆反射）、后墙唯一一扇 2×3 格白框窗与窗外程序化蓝天白云/山丘庭院），平行阳光穿过单窗在桌面/地板投下带窗棂阴影的窗格光斑（`gcSunPatch`），玻璃杯在光斑内投下胶囊形阴影与动态青色焦散；支持完整 DSDF / 仅 δ-BRDF / 仅 δ-BTDF 模式、3 组光照预设、水位/玻璃 IOR/色散/曝光调节、轨道相机与自适应 4× RGSS；Release 1280×800 实测约 **91 FPS**
+- **BVH 实时光线追踪展厅（`bvh_scene`）**：App 在 CPU 上程序化生成 **152 个图元**（球体/盒/圆柱/三角形：中央大铬球、玻璃球与玻璃立方体、八面体晶体、二十面体、堆叠立方体/圆盘、约 30 个悬挂小球与地面陈设）+ **31 种材质**（抛光棋盘地砖、金属/玻璃/塑料/自发光等）+ **6 个显式光源**（3 个矩形面光源：顶灯槽、冷蓝后窗、暖橙左窗；3 个悬挂发光球灯），实时构建 **SAH BVH**（143 节点 / 72 叶 / 最大深度 9，约 0.1 ms）并打包上传为 128×128 动态 RGBA8 数据纹理（16-bit 量化 AABB/图元/材质/灯光记录）；`scene.frag` 的 `MATERIAL_PBR_BVH_SCENE` 分支在 GPU 上迭代遍历 BVH，完成主光线、NEE 面光源 2×2 软阴影 + 球灯直接照明、金属/光滑地面反射与玻璃 Fresnel 反射/折射多分支追踪（显式栈、深度 ≤2）；支持暖光画廊/霓虹夜展/冷白日光三组光照、完整光追/仅直接光/暴力遍历对比、1x–4x 旋转栅格超采样、轨道相机与半透明 HUD 面板；Release 1280×800 实测约 **22 FPS**
 - **共享 engine_core + 多个场景 DLL + 独立 exe** 的混合架构
 - **Shader 热重载 + 多项目 C++ 热重载**，改代码/改 Shader 不重启
 
@@ -60,6 +61,16 @@
 | 近距离特写（水线 / 厚底 / 色散 / 木桌纹理 / 光斑与杯影） | 色散对比：`dispersion = 0`（左） vs `dispersion = 0.045`（右） |
 | --- | --- |
 | ![glass cup closeup](docs/glass_cup_closeup.png) | ![glass cup dispersion](docs/glass_cup_dispersion.png) |
+
+![BVH ray-traced gallery](docs/bvh_scene.png)
+
+| 霓虹夜展预设 | 冷白日光预设 | 仅直接光 + 软阴影（对比） |
+| --- | --- | --- |
+| ![bvh scene neon](docs/bvh_scene_neon.png) | ![bvh scene daylight](docs/bvh_scene_daylight.png) | ![bvh scene direct](docs/bvh_scene_direct.png) |
+
+| 反向环绕视角 | 高角度俯视（棋盘地面与悬挂装置） |
+| --- | --- |
+| ![bvh scene alt](docs/bvh_scene_alt.png) | ![bvh scene top](docs/bvh_scene_top.png) |
 
 | 地球与月球 | 土星与环阴影 |
 | --- | --- |
@@ -188,6 +199,17 @@ v2 与 v1 并行共存，完整设计评审见 [`docs/rdr2_clouds_v2.md`](docs/r
 - **性能**：Release、1280×800、GTX 1650、关闭 VSync、默认视角（自适应 4× RGSS + 3 通道色散 + 解析白墙/单窗/木桌/棋盘瓷砖/光斑阴影）：600 帧约 6.6 s ≈ **91 FPS**；动态循环保持单份追踪器代码，`scene.frag` 运行时编译约 0.9 s。
 - 截图：`docs/glass_cup.png`（默认完整 DSDF，白墙/单窗/平行阳光窗格光斑/杯影/焦散/棋盘地面）、`docs/glass_cup_room.png`（拉远室内视角：白墙/白色护墙板/单扇白框窗/黑白棋盘格立体地面/胡桃木桌与光斑）、`docs/glass_cup_floor.png`（高角度俯视：黑白棋盘瓷砖倒角/勾缝/高光反射与木桌光斑/杯影/焦散）、`docs/glass_cup_brdf_only.png`（仅 δ-BRDF）、`docs/glass_cup_btdf_only.png`（仅 δ-BTDF）、`docs/glass_cup_golden.png`（金色黄昏）、`docs/glass_cup_cool.png`（冷调天光）、`docs/glass_cup_closeup.png`（近景特写）、`docs/glass_cup_dispersion.png`（色散 0 vs 0.045 对比）。
 
+### BVH 实时光线追踪展厅：多物体 · 多光源 · SAH BVH（`bvh_scene`）
+
+新增 `bvh_scene` 场景：室内几何展厅，完整说明见 [`docs/bvh_scene.md`](docs/bvh_scene.md)：
+
+- **运行时 SAH BVH**：`projects/bvh_scene/src/App.cpp` 在 `fwAppInit` 中程序化生成房间、展台、约 150 个图元（球体 / 轴对齐盒 / 带盖圆柱 / 三角晶体）、31 种材质与 6 个光源；用 12 桶 SAH（3 轴质心分桶 + 前后缀包围盒面积代价，叶 ≤3 或代价不划算且 ≤8）构建 BVH：**152 图元 / 143 节点（72 叶，最大深度 9）**，构建约 **0.1 ms**。
+- **数据纹理打包（ABI v5 动态 RGBA8）**：节点/图元/材质/灯光紧凑打包进 128×128 RGBA8 数据纹理（64 KiB，`createDynamicTexture2D` 首次上传；预设切换时 `updateDynamicTexture2D` 更新）：节点 4 texels（16-bit 量化 AABB + 16-bit 子索引/叶计数标志）；图元 5 texels（10 个 u16：`mat<<2|type` + 9 个 16-bit 量化几何参数）；材质 6 texels（12 个 16-bit 归一化字段：albedo/roughness/metallic/transmission/emission/ior/pattern/pulse）；光源 7 texels（type/center/A/B/emission）。着色器通过 `texelFetch` 读取并用浮点运算还原。
+- **GPU 光线追踪（`shaders/scene.frag` 的 `MATERIAL_PBR_BVH_SCENE = 1u << 13` 分支）**：相机前 1 m 全屏 quad；显式栈迭代 BVH 遍历（slab 测试 + 叶节点图元求交；`bvhShadow` any-hit 阴影遍历且玻璃不阻挡阴影）；**NEE 直接光照**：3 个矩形面光源（顶灯槽、冷蓝后窗、暖橙左窗）主顶点固定 2×2 采样软阴影 + 中心代表方向镜面高光，3 个悬挂球灯（琥珀/青/品红，带呼吸脉冲）解析投影面积照明；二次反射顶点使用无阴影解析直射光以降低开销；**迭代分支光路**：铬/金/铜/钢等金属镜面反射、棋盘抛光地砖 Fresnel 反射、玻璃球/玻璃立方体/晶体精确 s/p Fresnel 反射 + 折射（含全反射与进入着色），显式栈深度 ≤2、10 槽；场景包含中央大铬球、玻璃球（内含发光核）、玻璃立方体 + 发光核、八面体晶体/金尖塔、二十面体、三层立方体、圆盘塔、约 30 个悬挂小球（黄金角螺旋 + 障碍剔除）与地面陈设；`pattern` 程序化棋盘地砖（0.85 m 黑白砖 + 石纹 + 缝隙）/ 墙面嵌板 / 天花网格；支持 1x/2x/4x 旋转栅格超采样。
+- **光照预设与交互**：`1/2/3` 或 `T` 切换 暖光画廊 / 霓虹夜展 / 冷白日光（重新打包灯光与发光材质并上传）；`M` 循环 完整光追(BVH) / 仅直接光+软阴影 / 暴力遍历(无 BVH，对比)；`A` 循环 1x/2x/4x 抗锯齿；`Space` 暂停灯光呼吸；`O` 自动环绕；`R` 重置；`[` `]` 曝光；拖拽旋转、滚轮缩放、`WASD`/`Shift` 平移；HUD 半透明面板 + 描边文字显示 BVH/图元/材质/光源统计与当前模式。调试环境变量：`BVH_LIGHT/BVH_RENDER/BVH_AA/BVH_YAW/BVH_PITCH/BVH_DIST/BVH_PANX/BVH_PANZ/BVH_EXPO/BVH_TIME/BVH_PAUSE`。
+- **性能**：Release、1280×800、GTX 1650、关闭 VSync、默认视角、AA 1x：240 帧约 10.9 s ≈ **22 FPS**；AA 4x（文档截图）约 5 FPS；`M` 暴力遍历模式明显更慢（用于对比 BVH 加速）。
+- 截图：`docs/bvh_scene.png`（默认暖光画廊）、`docs/bvh_scene_neon.png`（霓虹夜展）、`docs/bvh_scene_daylight.png`（冷白日光）、`docs/bvh_scene_direct.png`（仅直接光+软阴影）、`docs/bvh_scene_alt.png`（反向环绕视角）、`docs/bvh_scene_top.png`（高角度俯视棋盘地面与悬挂装置）。
+
 ### 鲸鱼女孩 PBR 渲染演示（棋盘地面 + 动画骨架）
 - 模型来自开源仓库 [azwosile/DeepSeek-whale-girl-3D](https://github.com/azwosile/DeepSeek-whale-girl-3D)（CC BY-NC-SA 4.0，仅限非商用）：由 `FISH2_rig_r002.blend` 导出 8 个蒙皮子网格（151,217 三角形、63 根骨骼、每顶点 4 权重）与 `FISH2_posetest_jog` 动作的 228 帧（24 fps）采样，见 `tools/export_whale_girl_model.py`。
 - **标准光照（不做体积渲染）**：场景关闭体积云（`cloud.enabled = 0`，不加载 WDAS 云体积）；角色站在原点处 240 m × 240 m 的棋盘平面上，使用**普通平行光太阳**（`lightPosition` 位于相机 + 太阳方向 × 500 km）+ **半球环境光**（天空顶光 + 棋盘地面反弹光，随太阳仰角变暖）+ ACES 色调映射；背景为程序化 equirect 渐变天空（`sky.frag`，`skyTint` 随日落转暖），脚下有随风向偏移的柔和椭圆接触阴影，模型正常落地站立。
@@ -219,7 +241,7 @@ v2 与 v1 并行共存，完整设计评审见 [`docs/rdr2_clouds_v2.md`](docs/r
 - Shader 运行时 `glslc` 编译；错误保留上一个可用管线。
 - **混合架构**：
   - `engine_core` 静态库：窗口、Vulkan、纹理、文字、渲染、热重载。
-  - 场景项目编译为独立 DLL（`solar_system.dll`、`scene_template.dll`、`terrain_forest.dll`、`volumetric_clouds.dll`、`rdr2_clouds.dll`、`rdr2_clouds_v2.dll`、`whale_girl.dll`、`stanford_dragon.dll`、`water_pool.dll`、`glass_cup.dll`），由统一 runner 通过 `--project` 选择并热重载。
+  - 场景项目编译为独立 DLL（`solar_system.dll`、`scene_template.dll`、`terrain_forest.dll`、`volumetric_clouds.dll`、`rdr2_clouds.dll`、`rdr2_clouds_v2.dll`、`whale_girl.dll`、`stanford_dragon.dll`、`water_pool.dll`、`glass_cup.dll`、`bvh_scene.dll`），由统一 runner 通过 `--project` 选择并热重载。
   - 独立 exe 项目（`StandaloneDemo.exe`）通过公共 `AppEntryPoints` 内建场景，链接 `engine_core`，不走 DLL。
 - 新项目只需增加源码和 manifest 条目，不需要改引擎。
 - Debug 默认启用 Khronos validation。
@@ -254,6 +276,7 @@ v2 与 v1 并行共存，完整设计评审见 [`docs/rdr2_clouds_v2.md`](docs/r
 .\dev.cmd -Project stanford_dragon     # 斯坦福龙 PBR：BRDF 反射 + BTDF 透射/折射/体积衰减/色散
 .\dev.cmd -Project water_pool          # 泳池水体 PBR：BRDF 反射 + BTDF 折射/焦散/吸收 + BSSRDF 体积散射
 .\dev.cmd -Project glass_cup           # DSDF 玻璃杯：狄拉克δ反射/折射 + 多界面路径 + 色散/吸收
+.\dev.cmd -Project bvh_scene           # BVH 实时光线追踪展厅：SAH BVH + 多物体 + 多光源 + 反射/折射/软阴影
 ```
 
 `dev.cmd` 会：
@@ -286,6 +309,7 @@ build/debug/bin/whale_girl.dll
 build/debug/bin/stanford_dragon.dll
 build/debug/bin/water_pool.dll
 build/debug/bin/glass_cup.dll
+build/debug/bin/bvh_scene.dll
 build/debug/bin/StandaloneDemo.exe
 build/debug/bin/shaders/
 build/debug/bin/assets/textures/
@@ -366,6 +390,9 @@ VulkanFramework.exe --project water_pool
 # DSDF 狄拉克δ分布玻璃杯：桌面玻璃杯与水体（多界面 δ-BRDF/δ-BTDF 路径和/色散）
 VulkanFramework.exe --project glass_cup
 
+# BVH 实时光线追踪展厅：多物体 + 多光源 + SAH BVH 加速（反射/折射/软阴影）
+VulkanFramework.exe --project bvh_scene
+
 # 独立 exe 项目（内置场景，不加载 DLL）
 StandaloneDemo.exe
 
@@ -386,6 +413,7 @@ rdr2_clouds_v2|Atmospheric Clouds v2 (RDR2-Style, Temporal)
 stanford_dragon|Stanford Dragon BRDF/BTDF PBR
 water_pool|Water Pool BRDF/BTDF/BSSRDF PBR
 glass_cup|DSDF Glass Cup (Dirac Delta BRDF/BTDF)
+bvh_scene|BVH Ray-Traced Gallery (Lights / Multi-Object)
 ```
 
 第一项是默认项目。项目 DLL 与 runner 放在同一目录，通过 `--project <id>` 加载；也可以 `--app <path>` 直接指定 DLL。
@@ -644,13 +672,14 @@ x -4..4 km、y 0.7..6.14 km、z -4.912..4.912 km；默认相机距云约 9.4 km�
 │  ├─ stanford_dragon/       # 斯坦福龙 PBR：BRDF 反射 + BTDF 折射/厚度衰减/色散场景 DLL
 │  ├─ water_pool/            # 泳池水体 PBR：BRDF 反射 + BTDF 折射/焦散/吸收 + BSSRDF 体积散射场景 DLL
 │  ├─ glass_cup/             # DSDF 玻璃杯：狄拉克δ反射/折射 + 多界面路径 + 色散/吸收场景 DLL
+│  ├─ bvh_scene/             # BVH 实时光线追踪展厅：运行时 SAH BVH + 多物体/多光源 + 反射/折射/软阴影场景 DLL
 │  ├─ whale_girl/            # 鲸鱼女孩 PBR 棋盘舞台 + 动画骨架场景 DLL
 │  └─ standalone_demo/       # 独立 exe（内置 AppEntryPoints）
 ├─ cmake/
 │  ├─ ProjectHelpers.cmake   # fw_add_scene_project / fw_stage_runtime
 │  └─ ProjectRegistry.h.in   # 生成项目注册头文件
 ├─ shaders/
-│  ├─ scene.vert / scene.frag    # 行星、环、轨道、光照、阴影、ACES；GGX PBR + 法线贴图 + 云密度/云海雾气融合；ABI v7 透射材质 BRDF+BTDF（折射/色散/Beer-Lambert 厚度衰减/棚拍环境与地面追踪）；MATERIAL_PBR_WATER_POOL 水体 PBR+BSSRDF；MATERIAL_PBR_GLASS_DSDF 玻璃杯 DSDF（解析 SDF 玻璃杯/水体 + 三拼胡桃木桌 + 白墙/白色护墙板/单扇白框窗/窗外庭院 + 黑白棋盘格立体瓷砖地面 + 平行阳光窗格光斑/杯影/焦散 + 多界面 δ-BRDF/δ-BTDF 栈式路径和）
+│  ├─ scene.vert / scene.frag    # 行星、环、轨道、光照、阴影、ACES；GGX PBR + 法线贴图 + 云密度/云海雾气融合；ABI v7 透射材质 BRDF+BTDF（折射/色散/Beer-Lambert 厚度衰减/棚拍环境与地面追踪）；MATERIAL_PBR_WATER_POOL 水体 PBR+BSSRDF；MATERIAL_PBR_GLASS_DSDF 玻璃杯 DSDF（解析 SDF 玻璃杯/水体 + 三拼胡桃木桌 + 白墙/白色护墙板/单扇白框窗/窗外庭院 + 黑白棋盘格立体瓷砖地面 + 平行阳光窗格光斑/杯影/焦散 + 多界面 δ-BRDF/δ-BTDF 栈式路径和）；MATERIAL_PBR_BVH_SCENE BVH 实时光线追踪展厅（GPU 遍历 128×128 数据纹理中的 SAH BVH + 面光/球灯 NEE 软阴影 + 金属反射/玻璃折射显式栈多分支）
 │  ├─ sky.vert / sky.frag        # 星空/天空纹理 + 太阳辉光 + 可调 skyTint 色调
 │  ├─ cloud.frag                 # WDAS 体积云：3D 纹理采样、Beer-Lambert、HG 相位、太阳步进、深蓝天空背景
 │  ├─ rdr2_clouds.frag           # RDR2 风格程序化体积云 + 物理大气：动态模拟天气图 + 云型高度梯度 + 3D 噪声 + 球壳云层 + 棋盘地面 + 物理 LUT 空气透视 + 透射率/天空视图/多次散射 LUT（半分辨率输出距离键 alpha）
@@ -864,6 +893,7 @@ uint32_t pbrTexture = api->attachAuxTexture(api->user, base, aux);  // 返回 ba
 | `MATERIAL_PBR_TRANSMISSIVE` / `MATERIAL_PBR_BTDF_ONLY` / `MATERIAL_PBR_BSSRDF` | 透射型 PBR / 仅透射项 / 次表面散射（`stanford_dragon`，使用 ABI v7 透射字段与厚度贴图） |
 | `MATERIAL_PBR_WATER_POOL` / `MATERIAL_PBR_POOL_TILES` | 泳池水体 BRDF/BTDF/BSSRDF 水面与水下瓷砖（`water_pool`） |
 | `MATERIAL_PBR_GLASS_DSDF` | 程序化 DSDF 玻璃杯室内场景（`glass_cup`）：相机前全屏 quad；`uTexture` = equirect 环境反射贴图，`uAuxTexture` = 胡桃木纹（木桌/护墙板/地板）；`baseColor.rgb/a` = 水体吸收色/水位，`specular` = 0 完整 / 1 仅 δ-BRDF / 2 仅 δ-BTDF，`transmission` = 水体散射，`ior` = 玻璃折射率，`attenuationDistance` = 水体吸收距离，`dispersion` = 色散强度 |
+| `MATERIAL_PBR_BVH_SCENE` | BVH 实时光线追踪展厅（`bvh_scene`）：相机前全屏 quad；`uTexture` = App 运行时构建并上传的 128×128 RGBA8 BVH 数据纹理（节点/图元/材质/灯光压缩打包）；`specular` = 渲染模式（0 完整光追 BVH / 1 仅直接光+软阴影 / 2 暴力遍历对比），`baseColor.a` = 超采样数（1–4） |
 | `MATERIAL_OVERLAY` | 屏幕叠加：关闭深度测试/写入、alpha 混合，最后绘制（骨架叠加） |
 
 标签/HUD：
@@ -929,7 +959,7 @@ out->cloudMistStrength   = 0.95f;                  // 雾气强度（<= 0 关闭
 // 骨架叠加：materialFlags = fw::MATERIAL_UNLIT | fw::MATERIAL_OVERLAY; baseColor.a 为透明度
 ```
 
-`FW_APP_ABI_VERSION` 为 7（v4 新增：`MeshDraw::metallic`、`MATERIAL_PBR` / `MATERIAL_OVERLAY`、`FrameOutput` 的 PBR 环境光、云雾字段、`skyTint`、`volumeAuxTextureId`、`CloudSettings::variant`、`EngineApi::attachAuxTexture`、物理大气 `CloudSettings::atmosphereLutTextureId`；v5 新增：`FrameOutput::weatherTextureId`（scene-set binding 4 动态 2D 天气图）与 `EngineApi::createDynamicTexture2D` / `updateDynamicTexture2D` 动态纹理上传接口；v6 扩展 `CloudSettings` 时域字段；v7 新增 `MeshDraw` 透射字段 `transmission` / `ior` / `thicknessScale` / `attenuationDistance` / `dispersion` / `transmissionRoughness` 及 `MATERIAL_PBR_TRANSMISSIVE` / `MATERIAL_PBR_BTDF_ONLY` / `MATERIAL_PBR_BSSRDF` / `MATERIAL_PBR_WATER_POOL` / `MATERIAL_PBR_POOL_TILES` / `MATERIAL_PBR_GLASS_DSDF` 标志）；修改 `AppApi.h` / `engine/` 后所有场景 DLL 与 `StandaloneDemo` 需要一起重新编译。
+`FW_APP_ABI_VERSION` 为 7（v4 新增：`MeshDraw::metallic`、`MATERIAL_PBR` / `MATERIAL_OVERLAY`、`FrameOutput` 的 PBR 环境光、云雾字段、`skyTint`、`volumeAuxTextureId`、`CloudSettings::variant`、`EngineApi::attachAuxTexture`、物理大气 `CloudSettings::atmosphereLutTextureId`；v5 新增：`FrameOutput::weatherTextureId`（scene-set binding 4 动态 2D 天气图）与 `EngineApi::createDynamicTexture2D` / `updateDynamicTexture2D` 动态纹理上传接口；v6 扩展 `CloudSettings` 时域字段；v7 新增 `MeshDraw` 透射字段 `transmission` / `ior` / `thicknessScale` / `attenuationDistance` / `dispersion` / `transmissionRoughness` 及 `MATERIAL_PBR_TRANSMISSIVE` / `MATERIAL_PBR_BTDF_ONLY` / `MATERIAL_PBR_BSSRDF` / `MATERIAL_PBR_WATER_POOL` / `MATERIAL_PBR_POOL_TILES` / `MATERIAL_PBR_GLASS_DSDF` / `MATERIAL_PBR_BVH_SCENE` 标志）；修改 `AppApi.h` / `engine/` 后所有场景 DLL 与 `StandaloneDemo` 需要一起重新编译。
 
 矩阵、光照、阴影球、环参数和云参数见 `engine/include/framework/AppApi.h`。
 
@@ -1008,6 +1038,7 @@ dist/
 │  ├─ volumetric_clouds.dll
 │  ├─ whale_girl.dll
 │  ├─ glass_cup.dll
+│  ├─ bvh_scene.dll
 │  ├─ StandaloneDemo.exe
 │  ├─ shaders/ assets/
 │  ├─ glslc.exe vulkan-1.dll
@@ -1027,7 +1058,7 @@ dist/
 - VC++ 运行库（不需要安装 VC++ Redistributable）
 - 每个项目的 `start-<id>.cmd`、中文 README、第三方许可证说明
 
-解压后双击 `start.cmd`（默认太阳系）或 `start-scene_template.cmd` / `start-terrain_forest.cmd` / `start-volumetric_clouds.cmd` / `start-whale_girl.cmd` / `start-glass_cup.cmd` / `start-standalone.cmd`；
+解压后双击 `start.cmd`（默认太阳系）或 `start-scene_template.cmd` / `start-terrain_forest.cmd` / `start-volumetric_clouds.cmd` / `start-whale_girl.cmd` / `start-glass_cup.cmd` / `start-bvh_scene.cmd` / `start-standalone.cmd`；
 目标机器仍需要支持 Vulkan 1.3 的显卡驱动。
 
 > 发布包目录需要可写（会创建 `shader_cache/`、`hot_modules/`）。
@@ -1071,6 +1102,7 @@ dist/
   - `VulkanFramework.exe --project rdr2_clouds`（RDR2 风格程序化体积云 + EGSR 2020 物理大气）
   - `VulkanFramework.exe --project whale_girl`（ABI v5）
   - `VulkanFramework.exe --project glass_cup`（DSDF 玻璃杯，ABI v7）
+  - `VulkanFramework.exe --project bvh_scene`（BVH 实时光线追踪展厅，ABI v7）
   - `StandaloneDemo.exe`（内置场景，无 DLL）
 - Shader 自动重编译、编译失败回退、修复恢复。
 - 场景项目 DLL 自动构建/热切换；`scene_template` 与 `terrain_forest` 实测热重载成功（`App module reloaded (#1)`）。
@@ -1106,6 +1138,13 @@ dist/
   - Debug validation 覆盖默认、拉远室内视角、高角度俯视（棋盘地面）、模式 1/2、暖光午后/金色黄昏/冷调天光、空杯 5% / 满杯 90%、侧面/低角度特写、色散 0 / 0.045 等 13 组状态：0 条 VUID / Validation Error（仅环境自带 EOS loader JSON 噪声），全部既有场景 Debug 冒烟同步通过无回归。
   - Release、1280×800、GTX 1650、关闭 VSync、默认视角（自适应 4× RGSS + 3 通道色散 + 解析白墙/单窗/木桌/棋盘瓷砖/阳光光斑）：600 帧约 6.6 s ≈ **91 FPS**；`scene.frag` 运行时 glslc 编译约 0.9 s。
   - `--screenshot` 回读生成 `docs/glass_cup.png`、`docs/glass_cup_room.png`、`docs/glass_cup_floor.png`、`docs/glass_cup_brdf_only.png`、`docs/glass_cup_btdf_only.png`、`docs/glass_cup_golden.png`、`docs/glass_cup_cool.png`、`docs/glass_cup_closeup.png`、`docs/glass_cup_dispersion.png`（完整说明见 `docs/glass_cup.md`）。
+- BVH 实时光线追踪展厅（`bvh_scene`）Debug / Release 运行通过（Khronos validation 无 VUID 错误）：
+  - `App.cpp` 在 `fwAppInit` 运行时程序化生成场景与 SAH BVH：**152 个图元**（球体 / 轴对齐盒 / 带盖圆柱 / 三角形晶体）、**31 种材质**（棋盘抛光地砖、墙板/天花网格、铬/金/玫瑰金/铜/钢、3 种玻璃、9 种塑料/哑光、7 种自发光）、**6 个显式光源**（顶灯槽、冷蓝后窗、暖橙左窗 3 个矩形面光源 + 琥珀/青/品红 3 个悬挂球灯）；12 桶 SAH（3 轴）构建出 **143 个 BVH 节点（72 叶，最大深度 9）**，CPU 构建约 **0.1 ms**。
+  - 节点/图元/材质/灯光紧凑打包进 128×128 RGBA8 动态数据纹理（64 KiB，`createDynamicTexture2D` 首次上传，切换光照预设时 `updateDynamicTexture2D` 重新上传）：节点 4 texels（16-bit 量化 AABB + 子索引/叶标志）、图元 5 texels（10 个 u16）、材质 6 texels（12 个 16-bit 归一化字段）、光源 7 texels（13 个 u16）；着色器 `texelFetch` + 浮点解码。
+  - 新增 `MATERIAL_PBR_BVH_SCENE = 1u << 13`（ABI v7 未变）；`scene.frag` 显式栈 BVH 遍历（32 槽栈、slab 测试、球/盒/圆柱/三角形求交；阴影 any-hit 且玻璃不阻挡）；NEE 直接光照：矩形面光源主顶点固定 2×2 采样软阴影 + 中心代表方向 GGX 高光、球灯解析投影面积 `πr²/d²`；迭代多分支光路（深度 ≤2、10 槽）：金属/棋盘地砖反射 + 玻璃精确 s/p Fresnel 反射/折射与全反射；三组光照预设（暖光画廊 / 霓虹夜展 / 冷白日光，带悬挂球灯呼吸脉冲）；`M` 切换完整 BVH / 仅直接光 / 暴力遍历对比；`A` 切换 1x/2x/4x 旋转栅格超采样；半透明 HUD 面板（overlay 网格）+ 12 个描边文字 overlay。
+  - Debug validation 覆盖默认、霓虹/日光预设、仅直接光、暴力遍历、AA 4x、反向环绕、暂停/曝光等 8 组状态：0 条 VUID / Validation Error（仅环境自带 EOS loader JSON 噪声）；全部既有场景（9 个）Debug 冒烟同步通过无回归。
+  - Release、1280×800、GTX 1650、关闭 VSync、默认视角：AA 1x 240 帧约 10.9 s ≈ **22 FPS**；AA 4x（文档截图）约 5 FPS；暴力遍历模式明显更慢（仅作 BVH 加速对比）。
+  - `--screenshot` 回读生成 `docs/bvh_scene.png`、`docs/bvh_scene_neon.png`、`docs/bvh_scene_daylight.png`、`docs/bvh_scene_direct.png`、`docs/bvh_scene_alt.png`、`docs/bvh_scene_top.png`（完整说明见 `docs/bvh_scene.md`）。
 - Git Bash：`./build.sh`、`./dev.sh --project scene_template --frames 60`、`./run.sh --frames 60` 均通过。
 - `dist/VulkanSolarSystem-win64.zip` 解压到独立临时目录后启动通过：
   - `start.cmd`（太阳系）
@@ -1115,6 +1154,7 @@ dist/
   - `start-rdr2_clouds.cmd`（RDR2 风格程序化体积云，加载包内 `assets/rdr2_clouds/`）
   - `start-whale_girl.cmd`（鲸鱼女孩 PBR 棋盘舞台，加载包内 `assets/whale_girl/`）
   - `start-glass_cup.cmd`（DSDF 狄拉克δ分布玻璃杯，加载包内 `assets/glass_cup/`）
+  - `start-bvh_scene.cmd`（BVH 实时光线追踪展厅，场景与 BVH 运行时程序化生成）
   - `start-standalone.cmd`
   - 使用包内 `glslc.exe`、app-local `vulkan-1.dll`，冒烟无错误。
 
@@ -1131,5 +1171,6 @@ dist/
 - RDR2-style cloud model: implementation inspired by the SIGGRAPH 2019 talk *Creating the Atmospheric World of Red Dead Redemption 2: A Complete and Integrated Solution* (Fabian Bauer, Rockstar Games; cloud architecture building on Horizon Zero Dawn's volumetric cloud model). No game assets are used: the runtime 2D weather map is generated live by the project's original CPU two-layer simulation (`projects/rdr2_clouds/src/WeatherSimulation.{h,cpp}`), and `assets/rdr2_clouds/` (128³ Perlin-Worley shape noise, 64³ Worley detail noise, plus a static reference weather map) is procedurally generated by `tools/generate_rdr2_cloud_assets.py` — **CC0**. Not affiliated with or endorsed by Rockstar Games or Take-Two Interactive.
 - Physical sky and atmosphere model: implementation of *A Scalable and Production Ready Sky and Atmosphere Rendering Technique* (Sébastien Hillaire, EGSR 2020 / Computer Graphics Forum 39(4)) using the paper's Earth atmospheric coefficients (Rayleigh/Mie/ozone), transmittance LUT, multiple-scattering LUT and dynamic Sky-View LUT. `assets/rdr2_clouds/atmosphere_lut.h2d` is generated by `tools/generate_atmosphere_luts.py` from those published parameters — **CC0**, no third-party data included. Not affiliated with or endorsed by Epic Games.
 - Glass cup DSDF scene assets (`assets/glass_cup/studio_env.png`, `assets/glass_cup/table_wood.png`): procedurally generated by `tools/generate_glass_cup_assets.py` with NumPy and Pillow — **CC0**. The DSDF multi-interface ray tracer, analytic glass cup/water, three-plank walnut table, white plaster walls with white paneled wainscot/trim, black & white beveled checkerboard tile floor, single white-framed window, procedural garden view and ray-traced parallel sunlight patches / capsule shadow / caustics are original implementations in `shaders/scene.frag` and `projects/glass_cup/src/App.cpp`.
+- BVH ray-traced gallery scene (`bvh_scene`): the geometry, materials, lights, SAH BVH builder, BVH data-texture packing, GPU traversal/ray tracer and HUD are original implementations in `projects/bvh_scene/src/App.cpp` and `shaders/scene.frag` — no third-party assets; dedicated to the public domain under **CC0**.
 - Vulkan SDK, glslang/glslc.
 - 本项目的窗口、数学、文本栅格化、渲染和热重载代码均为自包含实现，无 GLFW/GLM/stb/ImGui 依赖。

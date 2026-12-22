@@ -504,19 +504,17 @@ FW_APP_EXPORT void fwAppFrame(void* opaqueState, const fw::FrameInfo* info, fw::
     const char* controlsText =
         "1 完整 DSDF · 2 仅 δ-BRDF · 3 仅 δ-BTDF · 拖拽 旋转 · 滚轮 缩放 · WASD 平移 · T 光照 · -/= 水位 · "
         "I 玻璃 IOR · C 色散 · [ ] 曝光 · Space 暂停 · O 自动环绕 · R 重置";
-    addOverlay(controlsText, 0.0258f, 0.9258f, 11.5f, 0.02f, 0.015f, 0.01f, 0.95f);
-    addOverlay(controlsText, 0.0242f, 0.9258f, 11.5f, 0.02f, 0.015f, 0.01f, 0.95f);
+    addOverlay(controlsText, 0.0258f, 0.9250f, 11.5f, 0.02f, 0.015f, 0.01f, 0.95f);
+    addOverlay(controlsText, 0.0242f, 0.9250f, 11.5f, 0.02f, 0.015f, 0.01f, 0.95f);
     addOverlay(controlsText, 0.0250f, 0.9266f, 11.5f, 0.02f, 0.015f, 0.01f, 0.95f);
-    addOverlay(controlsText, 0.0250f, 0.9242f, 11.5f, 0.02f, 0.015f, 0.01f, 0.95f);
     addOverlay(controlsText, 0.0250f, 0.9250f, 11.5f, 0.96f, 0.97f, 0.98f, 1.0f);
 
     const char* creditText =
         "DSDF：Dirac δ 反射/折射（精确 Fresnel、Snell、全反射、吸收、色散、多界面路径和）· "
         "程序化玻璃杯/水体/胡桃木桌/白墙与木框单窗/黑白棋盘瓷砖地面（CC0）";
-    addOverlay(creditText, 0.0258f, 0.9558f, 10.5f, 0.02f, 0.015f, 0.01f, 0.95f);
-    addOverlay(creditText, 0.0242f, 0.9558f, 10.5f, 0.02f, 0.015f, 0.01f, 0.95f);
+    addOverlay(creditText, 0.0258f, 0.9550f, 10.5f, 0.02f, 0.015f, 0.01f, 0.95f);
+    addOverlay(creditText, 0.0242f, 0.9550f, 10.5f, 0.02f, 0.015f, 0.01f, 0.95f);
     addOverlay(creditText, 0.0250f, 0.9566f, 10.5f, 0.02f, 0.015f, 0.01f, 0.95f);
-    addOverlay(creditText, 0.0250f, 0.9542f, 10.5f, 0.02f, 0.015f, 0.01f, 0.95f);
     addOverlay(creditText, 0.0250f, 0.9550f, 10.5f, 0.88f, 0.92f, 0.95f, 1.0f);
 }
 

@@ -112,6 +112,16 @@ enum MaterialFlags : uint32_t {
     //   attenuationDistance = water absorption distance (m)
     //   dispersion    = RGB spectral dispersion strength (0..0.05)
     MATERIAL_PBR_GLASS_DSDF = 1u << 12,
+    // GPU-traversed runtime BVH ray-traced gallery (bvh_scene), rendered by a
+    // camera-facing full-screen quad in scene.frag (bvhShadeScene). The App
+    // builds the scene + SAH BVH on the CPU and uploads the packed node /
+    // primitive / material / light arrays as a dynamic RGBA8 2D texture:
+    //   textureId (set 1 binding 0) = packed BVH scene data (dynamic 2D, 128x128)
+    //   specular = render mode: 0 full ray tracing (BVH), 1 direct lighting +
+    //              shadows only, 2 full ray tracing with brute-force traversal
+    //   baseColor.a = supersampling count (1..4 samples per pixel)
+    //   skyParams.x (output.time) = animation time for pulsing emitters
+    MATERIAL_PBR_BVH_SCENE = 1u << 13,
 };
 
 // Interleaved vertex, matching the scene pipeline in engine/src/Renderer.cpp.
