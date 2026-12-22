@@ -103,6 +103,14 @@ Release、1280×800、GTX 1650、关闭 VSync、默认视角：
 
 ## 截图
 
+| 默认暖光画廊（AA 4x） | 霓虹夜展预设 | 冷白日光预设 |
+| --- | --- | --- |
+| ![bvh scene](../../docs/bvh_scene.png) | ![bvh scene neon](../../docs/bvh_scene_neon.png) | ![bvh scene daylight](../../docs/bvh_scene_daylight.png) |
+
+| 仅直接光 + 软阴影（对比） | 反向环绕视角 | 高角度俯视 |
+| --- | --- | --- |
+| ![bvh scene direct](../../docs/bvh_scene_direct.png) | ![bvh scene alt](../../docs/bvh_scene_alt.png) | ![bvh scene top](../../docs/bvh_scene_top.png) |
+
 - `docs/bvh_scene.png`：默认视角（暖光画廊，AA 4x）——中央镜面铬球、左侧玻璃球与折射内核、彩色立方体堆、棋盘抛光地面反射、冷蓝后窗与暖橙左窗、悬挂发光球灯群
 - `docs/bvh_scene_neon.png`：霓虹夜展预设（品红/青/琥珀色灯光）
 - `docs/bvh_scene_daylight.png`：冷白日光预设
@@ -116,3 +124,10 @@ Release、1280×800、GTX 1650、关闭 VSync、默认视角：
 - Debug validation（Khronos validation 开启）下覆盖默认、三组光照预设、仅直接光、暴力遍历、AA 4x、反向视角与暂停/曝光环境变量共 8 组状态：0 条 VUID / Validation Error（仅环境自带的 Epic EOS loader JSON 噪声）。
 - 全部既有场景 Debug 冒烟通过，无回归；玻璃杯场景 HUD 描边 overlay 数量修正为 ≤12。
 - 截图全部使用 `--screenshot --frames 6` 实际回读生成。
+
+## 相关文件
+
+- 场景源码：`projects/bvh_scene/src/App.cpp`
+- 着色器：`shaders/scene.frag`（`MATERIAL_PBR_BVH_SCENE` 分支与 `bvhShadeScene()`）
+- App API 材质标志：`engine/include/framework/AppApi.h`
+- 框架与完整 App API 文档：[`docs/framework.md`](../../docs/framework.md)

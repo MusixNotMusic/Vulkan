@@ -2,6 +2,31 @@
 
 本文档记录 `rdr2_clouds_v2` 版本的设计评审、实现方案、接口改动、测试验证与后续方向。v1（`rdr2_clouds`）保持独立可用，v2 作为并行的新场景项目新增，不复用或替换 v1 的 shader 文件。
 
+## 概览与操作
+
+v2 与 v1 并行共存，共用 v1 的 CPU 双层天气模拟、4 种云型、5 个海拔、4 个时间/天气预设与物理大气；在此之上新增半分辨率时域重投影 + 历史累积、线性 HDR 累积、高层卷云（12–16 km）、远距离/高海拔持续可见与调试视图。
+
+| 输入 | 功能 |
+| --- | --- |
+| 鼠标左键拖拽 | 转动视角（第一人称自由观察） |
+| `1` - `5` | 海拔预设：地面 40 m / 云底 1120 m / 云中 3100 m / 云顶 5500 m / 高空 9200 m（平滑升降） |
+| `Q` / `E` | 连续降低 / 抬高海拔（`Shift` 加速） |
+| `W` `A` `S` `D` | 水平飞行移动（`Shift` 加速 900 m/s） |
+| 滚轮 | 调整视野 FOV（35° - 85°） |
+| `C` | 循环云型预设：局部积云 / 层云-层积云 / 浓积云 / 积雨云 |
+| `T` | 循环时间 / 天气预设：晴日 / 正午 / 黄昏 / 暴雨 |
+| 方向键 `↑` `↓` / `←` `→` | 调整太阳仰角 / 方位角（进入自定义天气） |
+| `[` / `]` | 降低 / 提高曝光 |
+| `-` / `=` | 降低 / 提高全局云量倍率 |
+| `V` | 循环云画质（低 28×5 / 中 40×8 / 高 60×12；低空全分辨率，高空自动半分辨率） |
+| `B` | 开 / 关时域累积（对比关闭后的单帧噪声） |
+| `M` | 循环时域新样本权重：`0.06` / `0.12` / `0.25` / `0.50` |
+| `G` | 循环调试视图：关闭 / 历史接受掩码 / 距离键 |
+| `O` | 自动巡航开/关 |
+| `R` | 重置相机、海拔、视角、预设、云型、云量、画质与时域状态 |
+
+调试环境变量：`RC_TEMPORAL`、`RC_BLEND`、`RC_DEBUG`（v2 新增）以及 v1 的 `RC_ALT`、`RC_ALTM`、`RC_TIME`、`RC_CLOUD`、`RC_HALF`、`RC_COVER`、`RC_EROSION`、`RC_EXPO`、`RC_SUNEL`、`RC_SUNAZ`、`RC_POSX`、`RC_POSZ`、`RC_YAW`、`RC_PITCH`、`RC_FOV`、`RC_QUAL`、`RC_PSTEPS`、`RC_LSTEPS`。v1 的完整设计见 [`projects/rdr2_clouds/README.md`](../rdr2_clouds/README.md)。
+
 ## 1. 背景与目标
 
 v1（`projects/rdr2_clouds` + `shaders/rdr2_clouds.frag`）已经具备完整的 RDR2 风格程序化体积云链路：CPU 双层天气模拟、4 种云型预设、3D Perlin-Worley / Worley 噪声、物理大气 LUT、Sky-View LUT、全/半分辨率切换与深度感知 Catmull-Rom 合成。
@@ -258,3 +283,10 @@ HUD 实时显示 v2 时域开关、当前新样本权重、调试视图、天气
 3. **降噪与自适应采样**：根据历史长度/邻域方差自适应调整混合权重与步长，必要时加方差引导空间滤波。
 4. **性能与分析**：接入 GPU 时间戳或至少输出每帧主步进/光照步进统计；在目标硬件上补充 v1/v2 帧率对照表，并为高层卷云层增加远距离步进/可见性优化。
 5. **场景集成**：将云影/云海雾气接入 `MATERIAL_PBR` 场景物体，实现云与地形/角色共享的大气一致。
+
+## 相关文件
+
+- 场景源码：`projects/rdr2_clouds_v2/src/App.cpp`、`projects/rdr2_clouds_v2/src/WeatherSimulation.{h,cpp}`
+- 着色器：`shaders/rdr2_clouds_v2.frag`、`shaders/rdr2_clouds_v2_temporal.frag`、`shaders/rdr2_clouds_v2_composite.frag`、`shaders/sky_view_lut.frag`
+- 资源与脚本：`assets/rdr2_clouds/`、`tools/generate_rdr2_cloud_assets.py`、`tools/generate_atmosphere_luts.py`
+- 框架与完整 App API 文档：[`docs/framework.md`](../../docs/framework.md)

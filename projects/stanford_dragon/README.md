@@ -83,7 +83,11 @@
 
 ## 视觉验证
 
-已生成并检查对比图（BRDF / BTDF / 组合 / 逆光 / BSSRDF）：
+已生成并检查对比图：
+
+| 默认：BRDF + BTDF 琥珀玻璃 | BRDF only（不透明瓷白） | 逆光透射 | BSSRDF 次表面散射 |
+| --- | --- | --- | --- |
+| ![stanford dragon](../../docs/stanford_dragon.png) | ![stanford dragon BRDF](../../docs/stanford_dragon_brdf.png) | ![stanford dragon backlit](../../docs/stanford_dragon_backlit.png) | ![stanford dragon BSSRDF](../../docs/stanford_dragon_bssrdf.png) |
 
 - **组合（默认）**：琥珀玻璃龙，薄处亮金、厚处深橙，身体内部可见折射后的地面与高光，带色散边缘
 - **BRDF only**：暖白瓷质不透明龙，GGX 高光与阴影层次清晰
@@ -93,3 +97,16 @@
 - 截图：`docs/stanford_dragon.png`、`docs/stanford_dragon_brdf.png`、`docs/stanford_dragon_backlit.png`、`docs/stanford_dragon_bssrdf.png`
 
 所有模式在 Validation Layer 开启下运行，退出码 0，无 ERR/VUID。
+
+## 性能与验证记录
+
+- Debug / Release 构建通过（`/W4` 无警告）。
+- Khronos validation 下全部模式（BRDF / BTDF / 组合 / 逆光 / BSSRDF）运行成功，退出码 0，无 VUID / Validation Error。
+- `--screenshot` 回读生成上述 4 张截图；`DRG_MODE` / `DRG_PRESET` / `DRG_LIGHT` / `DRG_YAW` / `DRG_PITCH` / `DRG_DIST` / `DRG_EXPO` 环境变量可脚本化复现。
+
+## 相关文件
+
+- 场景源码：`projects/stanford_dragon/src/App.cpp`
+- 着色器：`shaders/scene.frag`（`MATERIAL_PBR_TRANSMISSIVE` / `MATERIAL_PBR_BTDF_ONLY` / `MATERIAL_PBR_BSSRDF`）
+- 资源与脚本：`assets/stanford_dragon/`、`tools/import_stanford_dragon.py`
+- 框架与完整 App API 文档：[`docs/framework.md`](../../docs/framework.md)

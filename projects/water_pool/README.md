@@ -103,6 +103,14 @@
 
 ## 视觉验证
 
+| 默认完整模式（BRDF + BTDF + BSSRDF） | BRDF only | BRDF + BTDF |
+| --- | --- | --- |
+| ![water pool](../../docs/water_pool.png) | ![water pool BRDF](../../docs/water_pool_brdf.png) | ![water pool combined](../../docs/water_pool_combined.png) |
+
+| 金色黄昏完整模式 | 水下视角 | 贴近水面（水上 5 mm） | 贴近水面（水下 5 mm） |
+| --- | --- | --- | --- |
+| ![water pool golden](../../docs/water_pool_golden.png) | ![water pool underwater](../../docs/water_pool_underwater.png) | ![water pool surface above](../../docs/water_pool_surface_above.png) | ![water pool surface under](../../docs/water_pool_surface_under.png) |
+
 已生成并检查对比图：
 
 - `docs/water_pool.png`：默认完整模式（BRDF + BTDF + BSSRDF），晴日午后，水面有太阳高光波纹、池底马赛克与焦散、青绿色体积散射
@@ -119,3 +127,10 @@
 ## 资源许可
 
 `assets/water_pool/` 下全部纹理为本项目脚本程序化生成，采用 CC0-1.0；无第三方模型、贴图或游戏素材。泳池马赛克、波面、焦散、反射/折射/散射着色器均为本仓库原创实现。
+
+## 相关文件
+
+- 场景源码：`projects/water_pool/src/App.cpp`
+- 着色器：`shaders/scene.frag`（`MATERIAL_PBR_WATER_POOL` / `MATERIAL_PBR_POOL_TILES`）与 `shaders/sky.frag`
+- 资源与脚本：`assets/water_pool/`、`tools/generate_water_pool_assets.py`
+- 框架与完整 App API 文档：[`docs/framework.md`](../../docs/framework.md)

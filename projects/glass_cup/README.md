@@ -121,6 +121,18 @@ Release、1280×800、GTX 1650、关闭 VSync、默认视角（自适应 4× RGS
 
 ## 截图
 
+| 默认视角（完整 DSDF） | 拉远室内视角 | 高角度俯视棋盘地面 |
+| --- | --- | --- |
+| ![glass cup](../../docs/glass_cup.png) | ![glass cup room](../../docs/glass_cup_room.png) | ![glass cup floor](../../docs/glass_cup_floor.png) |
+
+| 近距离特写 | 色散对比：`dispersion=0`（左） vs `0.045`（右） | 金色黄昏预设 |
+| --- | --- | --- |
+| ![glass cup closeup](../../docs/glass_cup_closeup.png) | ![glass cup dispersion](../../docs/glass_cup_dispersion.png) | ![glass cup golden](../../docs/glass_cup_golden.png) |
+
+| 冷调天光预设 | 仅 δ-BRDF 反射 | 仅 δ-BTDF 折射 |
+| --- | --- | --- |
+| ![glass cup cool](../../docs/glass_cup_cool.png) | ![glass cup brdf only](../../docs/glass_cup_brdf_only.png) | ![glass cup btdf only](../../docs/glass_cup_btdf_only.png) |
+
 - `docs/glass_cup.png`：默认视角，完整 DSDF（暖光午后、胡桃木三拼木板桌、白墙与单扇白框窗、棋盘地面、窗外平行阳光在桌面投下的窗格光斑/杯影/焦散）
 - `docs/glass_cup_room.png`：拉远室内视角（白墙 + 白色护墙板 + 单扇 2×3 格木框窗与窗外蓝天/云朵/山丘、黑白棋盘格立体瓷砖地面、胡桃木桌面与窗形阳光光斑、杯影/焦散）
 - `docs/glass_cup_floor.png`：高角度俯视特写——黑白棋盘瓷砖的倒角斜边/凹缝勾缝/清漆高光反射，以及木桌上的窗格光斑、杯影与焦散
@@ -137,3 +149,11 @@ Release、1280×800、GTX 1650、关闭 VSync、默认视角（自适应 4× RGS
 - Debug validation（Khronos validation 开启）下覆盖默认、拉远室内视角、高角度俯视（棋盘地面）、模式 1/2、暖光午后/金色黄昏/冷调天光、空杯/满杯、侧面/低角度特写、色散 0 / 0.045 等 13 组状态：0 条 VUID / Validation Error（仅环境自带的 Epic EOS loader JSON 噪声）。
 - 全部既有场景（`solar_system`、`scene_template`、`terrain_forest`、`volumetric_clouds`、`rdr2_clouds`、`rdr2_clouds_v2`、`whale_girl`、`stanford_dragon`、`water_pool`）Debug 冒烟通过，无回归。
 - 截图全部通过 `--screenshot` 实际回读生成。
+
+## 相关文件
+
+- 场景源码：`projects/glass_cup/src/App.cpp`
+- 着色器：`shaders/scene.frag`（`MATERIAL_PBR_GLASS_DSDF` 分支与 `gcShadeGlassCupScene()`）
+- 资源与脚本：`assets/glass_cup/`、`tools/generate_glass_cup_assets.py`
+- App API 材质标志：`engine/include/framework/AppApi.h`
+- 框架与完整 App API 文档：[`docs/framework.md`](../../docs/framework.md)
