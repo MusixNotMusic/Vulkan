@@ -1,4 +1,4 @@
-# Vulkan Multi-Project · Solar System · Terrain Forest · Volumetric Clouds · RDR2-Style Clouds · PBR / DSDF / BVH Ray Tracing
+# Vulkan Multi-Project · Solar System · Volumetric Clouds · RDR2-Style Clouds · PBR / DSDF / BVH Ray Tracing
 
 原生 **Win32 + Vulkan 1.3** 的多项目实时渲染演示与混合热重载框架：共享 `engine_core`、`shaders/` 与 `assets/`，每个场景编译为独立 DLL（或独立 exe），由统一 runner 加载并支持 Shader / C++ 热重载。
 
@@ -6,9 +6,9 @@
 
 ## 项目预览
 
-| 太阳系 | 地形森林 | PBR 体积云 |
+| 太阳系 | 鲸鱼女孩 PBR | PBR 体积云 |
 | --- | --- | --- |
-| [![solar system](docs/screenshot.png)](projects/solar_system/README.md) | [![terrain forest](docs/terrain_forest.png)](projects/terrain_forest/README.md) | [![volumetric clouds](docs/volumetric_clouds.png)](projects/volumetric_clouds/README.md) |
+| [![solar system](docs/screenshot.png)](projects/solar_system/README.md) | [![whale girl](docs/whale_girl.png)](projects/whale_girl/README.md) | [![volumetric clouds](docs/volumetric_clouds.png)](projects/volumetric_clouds/README.md) |
 
 | RDR2 风格体积云 + 物理大气 | DSDF 玻璃杯 | BVH 实时光线追踪展厅 |
 | --- | --- | --- |
@@ -20,7 +20,6 @@
 | --- | --- | --- | --- |
 | `solar_system`（默认） | DLL | 太阳 + 8 行星 + 月球、开普勒椭圆轨道、解析软阴影/土星环阴影、文字标注 | [`projects/solar_system/README.md`](projects/solar_system/README.md) |
 | `scene_template` | DLL | 最小场景模板：旋转地球纹理方块，演示 App 导出接口与热重载 | [`projects/scene_template/README.md`](projects/scene_template/README.md) |
-| `terrain_forest` | DLL | 160 m 程序化高度场地形、766 棵低模树、岩石/海水/程序化天空 | [`projects/terrain_forest/README.md`](projects/terrain_forest/README.md) |
 | `volumetric_clouds` | DLL | WDAS 真实云密度 3D 纹理、Beer-Lambert、HG 相位、太阳步进自阴影 | [`projects/volumetric_clouds/README.md`](projects/volumetric_clouds/README.md) |
 | `rdr2_clouds` | DLL | RDR2 风格程序化体积云 + CPU 双层天气模拟 + Hillaire EGSR 2020 物理大气与物理 LUT 空气透视 | [`projects/rdr2_clouds/README.md`](projects/rdr2_clouds/README.md) |
 | `rdr2_clouds_v2` | DLL | RDR2 云 v2：半分辨率时域重投影 + 历史累积、线性 HDR、高层卷云、调试视图 | [`projects/rdr2_clouds_v2/README.md`](projects/rdr2_clouds_v2/README.md) |
@@ -29,7 +28,6 @@
 | `glass_cup` | DLL | DSDF 狄拉克δ分布玻璃杯：胡桃木桌、白墙与单扇窗、平行阳光光斑/杯影/焦散、棋盘瓷砖地面 | [`projects/glass_cup/README.md`](projects/glass_cup/README.md) |
 | `bvh_scene` | DLL | BVH 实时光追展厅：运行时 SAH BVH、152 图元/31 材质/6 光源、NEE 软阴影、反射/折射/全反射 | [`projects/bvh_scene/README.md`](projects/bvh_scene/README.md) |
 | `whale_girl` | DLL | 鲸鱼女孩 PBR 棋盘舞台：151k 三角形蒙皮模型、63 骨骼、228 帧动作、骨架叠加 | [`projects/whale_girl/README.md`](projects/whale_girl/README.md) |
-| —（独立 exe） | EXE | `StandaloneDemo.exe`：内置场景示例，直接链接 `engine_core`，不经过 DLL | [`projects/standalone_demo/README.md`](projects/standalone_demo/README.md) |
 
 所有场景项目注册在 [`projects/projects.manifest`](projects/projects.manifest)；截图统一位于 [`docs/`](docs/)，各项目 README 内嵌了对应截图。
 
@@ -62,7 +60,6 @@
 .\dev.cmd
 .\dev.cmd -Project solar_system
 .\dev.cmd -Project scene_template
-.\dev.cmd -Project terrain_forest
 .\dev.cmd -Project volumetric_clouds
 .\dev.cmd -Project rdr2_clouds
 .\dev.cmd -Project rdr2_clouds_v2
@@ -82,7 +79,6 @@
 
 # 直接运行已构建产物
 .\build\debug\bin\VulkanFramework.exe --project bvh_scene
-.\build\debug\bin\StandaloneDemo.exe
 
 # 查看全部已注册项目
 .\build\debug\bin\VulkanFramework.exe --list-projects
@@ -96,13 +92,13 @@ Git Bash：
 ./run.sh --frames 60
 ```
 
-`dev.cmd -Project <id>` 会定位 Visual Studio 环境、configure/build、启动 runner 并监听 `projects/<id>/src`，保存后自动重编 DLL 并热切换。生成产物位于 `build/debug/bin/`（`VulkanFramework.exe`、`<id>.dll`、`StandaloneDemo.exe`、`shaders/`、`assets/`）。
+`dev.cmd -Project <id>` 会定位 Visual Studio 环境、configure/build、启动 runner 并监听 `projects/<id>/src`，保存后自动重编 DLL 并热切换。生成产物位于 `build/debug/bin/`（`VulkanFramework.exe`、`<id>.dll`、`shaders/`、`assets/`）。
 
 ## 多项目架构与开发
 
 - 场景 DLL 入口：`fwAppInfo` / `fwAppInit` / `fwAppFrame` / `fwAppShutdown`（C ABI，`FW_APP_ABI_VERSION = 7`）。
 - 新增场景项目：创建 `projects/<id>/src/App.cpp`、`CMakeLists.txt`（`fw_add_scene_project(<id> src/App.cpp)`）并在 `projects/projects.manifest` 增加 `<id>|Display Name`；项目详细文档放在 `projects/<id>/README.md`。
-- 独立 exe 模板：见 [`projects/standalone_demo/main.cpp`](projects/standalone_demo/main.cpp)。
+- 独立 exe：可通过 `EngineOptions::builtinApp` / `fw::AppEntryPoints` 直接链接 `engine_core` 构建，详见 [`docs/framework.md`](docs/framework.md#新增一个独立-exe-项目)。
 - 完整架构说明、App API / 材质 flags / 体积云与 PBR 字段、渲染管线、纹理格式、热更新边界与扩展示例：[`docs/framework.md`](docs/framework.md)。
 
 ## 常用命令行
@@ -123,7 +119,7 @@ VulkanFramework.exe --help                   # 全部参数
 .\package.cmd                 # 或 ./package.sh
 ```
 
-输出 `dist/VulkanSolarSystem-win64/` 与 `dist/VulkanSolarSystem-win64.zip`（含 Release runner、全部场景 DLL、`StandaloneDemo.exe`、`shaders/`、`assets/`、`glslc.exe`、`vulkan-1.dll`、VC++ 运行库、`start*.cmd` 与署名文件）。完整说明见 [`docs/framework.md#打包发布`](docs/framework.md#打包发布)。
+输出 `dist/VulkanSolarSystem-win64/` 与 `dist/VulkanSolarSystem-win64.zip`（含 Release runner、全部场景 DLL、`shaders/`、`assets/`、`glslc.exe`、`vulkan-1.dll`、VC++ 运行库、`start*.cmd` 与署名文件）。完整说明见 [`docs/framework.md#打包发布`](docs/framework.md#打包发布)。
 
 ## 文档索引
 
@@ -137,7 +133,6 @@ VulkanFramework.exe --help                   # 全部参数
 ## 资源与许可摘要
 
 - **太阳系纹理**：Solar System Scope / INOVE — **CC BY 4.0**（详见 `assets/textures/ATTRIBUTION.md`）。
-- **草地纹理**：ambientCG Grass004 — **CC0 1.0**；地形天空由 `tools/generate_sky.py` 程序化生成（CC0）。
 - **WDAS 体积云密度**：**Walt Disney Animation Studios Cloud Data Set** © 2017 Disney Enterprises, Inc. — **CC BY-SA 3.0**；参考照片 Kevin Udy — **CC BY-SA 3.0**（详见 `assets/disney_cloud/ATTRIBUTION.md`）。
 - **鲸鱼女孩（大肥鱼 v2）**：[azwosile/DeepSeek-whale-girl-3D](https://github.com/azwosile/DeepSeek-whale-girl-3D) — 角色模型/贴图/动作 **CC BY-NC-SA 4.0**（仅限非商用，相同方式共享；源仓库代码 MIT）；舞台资源程序化 CC0（详见 `assets/whale_girl/ATTRIBUTION.md`）。
 - **RDR2 云与物理大气**：运行时天气模拟、3D 噪声与大气 LUT 均为原创/程序化生成（**CC0**），无游戏素材；实现思路参考 SIGGRAPH 2019 与 EGSR 2020 论文，与 Rockstar / Take-Two / Epic Games 无关。

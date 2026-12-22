@@ -147,7 +147,7 @@ Release、1280×800、GTX 1650、关闭 VSync、默认视角（自适应 4× RGS
 
 - Debug / Release 构建通过，`/W4` 无警告。
 - Debug validation（Khronos validation 开启）下覆盖默认、拉远室内视角、高角度俯视（棋盘地面）、模式 1/2、暖光午后/金色黄昏/冷调天光、空杯/满杯、侧面/低角度特写、色散 0 / 0.045 等 13 组状态：0 条 VUID / Validation Error（仅环境自带的 Epic EOS loader JSON 噪声）。
-- 全部既有场景（`solar_system`、`scene_template`、`terrain_forest`、`volumetric_clouds`、`rdr2_clouds`、`rdr2_clouds_v2`、`whale_girl`、`stanford_dragon`、`water_pool`）Debug 冒烟通过，无回归。
+- 全部既有场景（`solar_system`、`scene_template`、`volumetric_clouds`、`rdr2_clouds`、`rdr2_clouds_v2`、`whale_girl`、`stanford_dragon`、`water_pool`）Debug 冒烟通过，无回归。
 - 截图全部通过 `--screenshot` 实际回读生成。
 
 ## 相关文件

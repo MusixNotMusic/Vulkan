@@ -68,7 +68,7 @@ bool Engine::init(const EngineOptions& options) {
         appModulePath_ = fs::absolute(options_.appModule);
         projectDisplayName_ = "Custom DLL";
     } else if (options_.builtinApp != nullptr) {
-        projectDisplayName_ = "Standalone / built-in";
+        projectDisplayName_ = "Built-in App";
     } else {
         const std::string requestedProject =
             options_.projectId.empty() ? fw::kDefaultSceneProject : options_.projectId;
@@ -112,7 +112,7 @@ bool Engine::init(const EngineOptions& options) {
     logging::info(" Shaders:    %s", shaderDirectory_.string().c_str());
     logging::info(" Assets:     %s", assetDirectory_.string().c_str());
     if (options_.builtinApp != nullptr) {
-        logging::info(" Mode:       Standalone (built-in app)");
+        logging::info(" Mode:       Built-in app (embedded)");
     } else {
         logging::info(" Project:    %s", projectDisplayName_.c_str());
         logging::info(" App module: %s", appModulePath_.string().c_str());
@@ -307,7 +307,7 @@ void Engine::handleDevShortcuts() {
 
     if (pressed[VK_F6] != 0) {
         if (options_.builtinApp != nullptr) {
-            logging::info("F6: this is a built-in standalone app; rebuild the executable to apply code changes.");
+            logging::info("F6: this is a built-in app; rebuild the executable to apply code changes.");
         } else {
             logging::info("F6: forcing app module reload.");
             loadAppModule(true);

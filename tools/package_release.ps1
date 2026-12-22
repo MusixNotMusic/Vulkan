@@ -59,16 +59,11 @@ foreach ($project in $projects) {
     }
     Copy-Item -Force $dll $staging
 }
-$standaloneExe = Join-Path $releaseBin 'StandaloneDemo.exe'
-if (Test-Path $standaloneExe) {
-    Copy-Item -Force $standaloneExe $staging
-}
 Copy-Item -Recurse -Force (Join-Path $root 'shaders') $staging
 Copy-Item -Recurse -Force (Join-Path $root 'assets') $staging
 Copy-Item -Force (Join-Path $root 'packaging/README.txt') $staging
 Copy-Item -Force (Join-Path $root 'packaging/THIRD_PARTY_NOTICES.txt') $staging
 Copy-Item -Force (Join-Path $root 'docs/screenshot.png') $staging
-Copy-Item -Force (Join-Path $root 'docs/terrain_forest.png') $staging
 Copy-Item -Force (Join-Path $root 'docs/volumetric_clouds.png') $staging
 Copy-Item -Force (Join-Path $root 'docs/whale_girl.png') $staging
 Copy-Item -Force (Join-Path $root 'docs/rdr2_clouds.png') $staging
@@ -176,29 +171,24 @@ foreach ($project in $projects) {
     Write-Launcher -Path (Join-Path $staging "start-$($project.Id).cmd") -Title "Vulkan Solar System - $($project.Name)" `
         -Executable 'VulkanFramework.exe' -Arguments "--project $($project.Id)"
 }
-if (Test-Path $standaloneExe) {
-    Write-Launcher -Path (Join-Path $staging 'start-standalone.cmd') -Title 'Vulkan Standalone Demo' `
-        -Executable 'StandaloneDemo.exe' -Arguments ''
-}
 
 $projectLines = ($projects | ForEach-Object { "$($_.Id)=$($_.Name)" }) -join "`n"
 $buildInfo = @"
-Vulkan Solar System / Terrain Forest / Volumetric Clouds
-========================================================
+Vulkan Solar System / Volumetric Clouds / RDR2 Clouds / Whale Girl / Glass Cup / BVH Scene
+============================================================================================
 Package: $packageName
 Platform: Windows x64
 Build configuration: RelWithDebInfo (Release)
 Built: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
 Vulkan SDK: $env:VULKAN_SDK
 Renderer: Vulkan 1.3, dynamic rendering, 4x MSAA (if supported)
-Textures: Solar System Scope (CC BY 4.0); ambientCG Grass004 (CC0); procedural sky
+Textures: Solar System Scope (CC BY 4.0)
 Cloud model: Walt Disney Animation Studios Cloud Data Set, 8th-res R8 volume
   (c) 2017 Disney Enterprises, Inc., CC BY-SA 3.0; reference photo Kevin Udy (CC BY-SA 3.0)
   See assets/disney_cloud/ATTRIBUTION.md and THIRD_PARTY_NOTICES.txt.
 
 Scene projects:
 $projectLines
-Standalone: StandaloneDemo.exe (built-in app, no DLL)
 "@
 Set-Content -Path (Join-Path $staging 'BUILD_INFO.txt') -Value $buildInfo -Encoding UTF8
 

@@ -9,7 +9,7 @@
 // data, which makes swapping the DLL at runtime safe.
 //
 // The same table (fw::AppEntryPoints) can also be linked directly into a
-// standalone executable that embeds a project without a DLL.
+// separate executable that embeds a project without a DLL.
 //
 // All structs below are POD-like and cross the DLL boundary; keep the layout
 // stable and bump FW_APP_ABI_VERSION when it changes.

@@ -13,15 +13,7 @@ requirements are listed below.
    The application displays the attribution in its HUD and includes the full
    texture list in assets/textures/ATTRIBUTION.md.
 
-2. ambientCG Grass004 texture
-   File: assets/textures/terrain_grass.jpg
-   Author: ambientCG
-   Source: https://ambientcg.com/view?id=Grass004
-   License: Creative Commons CC0 1.0 Universal (public domain dedication)
-            https://creativecommons.org/publicdomain/zero/1.0/
-   The terrain_forest scene uses the color map as a tiled grass albedo.
-
-3. Walt Disney Animation Studios Cloud Data Set
+2. Walt Disney Animation Studios Cloud Data Set
    File: assets/disney_cloud/wdas_cloud_eighth_density.r8v
    Work: WDAS Cloud Data Set (eighth-resolution density grid, converted to an
          R8 volume with a cropped 250x170x307 bounding box and sqrt encoding;
@@ -37,7 +29,7 @@ requirements are listed below.
    The volumetric_clouds scene displays this attribution in its HUD.
    The adapted volume file is distributed under the same CC BY-SA 3.0 license.
 
-4. Whale Girl (大肥鱼 v2) character model and PBR textures
+3. Whale Girl (大肥鱼 v2) character model and PBR textures
    Files: assets/whale_girl/fish2.model
           assets/whale_girl/whale_{body,outfit,parts}_{base,aux}.png
    Author: azwosile (DeepSeek-whale-girl-3D)
@@ -65,12 +57,12 @@ requirements are listed below.
    outputs of tools/generate_whale_girl_backdrop.py and contain no third-party
    imagery.
 
-5. Vulkan Loader (vulkan-1.dll)
+4. Vulkan Loader (vulkan-1.dll)
    Project: https://github.com/KhronosGroup/Vulkan-Loader
    License: Apache License 2.0
             https://www.apache.org/licenses/LICENSE-2.0
 
-6. glslc / shaderc / glslang / SPIRV-Tools
+5. glslc / shaderc / glslang / SPIRV-Tools
    File: glslc.exe
    Projects:
      https://github.com/google/shaderc
@@ -80,17 +72,17 @@ requirements are listed below.
      https://www.apache.org/licenses/LICENSE-2.0
      https://github.com/KhronosGroup/glslang/blob/main/LICENSE.txt
 
-7. Microsoft Visual C++ Runtime
+6. Microsoft Visual C++ Runtime
    Files: MSVCP140.dll, VCRUNTIME140.dll, VCRUNTIME140_1.dll
    These are Microsoft redistributable runtime files, distributed under the
    Microsoft Visual Studio license terms. See:
    https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist
 
-8. Vulkan SDK license information
+7. Vulkan SDK license information
    A copy of the Vulkan SDK license is included as
    LICENSES/VulkanSDK-LICENSE.txt when available.
 
-9. RDR2-style procedural cloud and physical atmosphere assets (original work)
+8. RDR2-style procedural cloud and physical atmosphere assets (original work)
    Files: assets/rdr2_clouds/shape_noise.v4d
           assets/rdr2_clouds/detail_noise.v4d
           assets/rdr2_clouds/weather.png (static procedural reference only)
@@ -114,7 +106,7 @@ requirements are listed below.
    Graphics Forum 39(4)). This project is not affiliated with, sponsored by,
    or endorsed by Rockstar Games, Take-Two Interactive or Epic Games.
 
-10. Glass Cup DSDF scene assets (original work)
+9. Glass Cup DSDF scene assets (original work)
     Files: assets/glass_cup/studio_env.png
            assets/glass_cup/table_wood.png
     The equirectangular environment reflection map (studio_env.png) and the
@@ -129,7 +121,7 @@ requirements are listed below.
     original implementations in shaders/scene.frag and
     projects/glass_cup/src/App.cpp.
 
-11. BVH Ray-Traced Gallery scene (original work)
+10. BVH Ray-Traced Gallery scene (original work)
     The bvh_scene gallery geometry, materials, light sources, CPU SAH BVH
     builder, packed BVH data texture and GPU ray tracer are original runtime
     implementations in projects/bvh_scene/src/App.cpp and shaders/scene.frag.
@@ -137,11 +129,10 @@ requirements are listed below.
     the public domain under CC0 1.0
     (https://creativecommons.org/publicdomain/zero/1.0/).
 
-The generated sky texture (assets/textures/day_sky.png) is produced by this
-project's tools/generate_sky.py and contains no third-party imagery. The cloud
-sky backdrop and volumetric scattering code in shaders/cloud.frag are original
-to this project; the cloud density data is the adapted WDAS data set listed
-above. Full attribution is available in assets/disney_cloud/ATTRIBUTION.md.
+The cloud sky backdrop and volumetric scattering code in shaders/cloud.frag are
+original to this project; the cloud density data is the adapted WDAS data set
+listed above. Full attribution is available in
+assets/disney_cloud/ATTRIBUTION.md.
 
 The application source code is not licensed by this notice. Contact the
 project author for source licensing.

@@ -81,5 +81,3 @@ foreach(project_id IN LISTS FW_PROJECT_IDS)
     )
     add_dependencies(VulkanFramework ${project_id})
 endforeach()
-
-add_subdirectory(projects/standalone_demo)

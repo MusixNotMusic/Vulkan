@@ -22,31 +22,11 @@
             "console": "integratedTerminal"
         },
         {
-            "name": "Terrain Forest (debug)",
-            "type": "cppvsdbg",
-            "request": "launch",
-            "program": "${workspaceFolder}\\build\\debug\\bin\\VulkanFramework.exe",
-            "args": ["--project", "terrain_forest"],
-            "cwd": "${workspaceFolder}\\build\\debug\\bin",
-            "preLaunchTask": "Build (debug)",
-            "console": "integratedTerminal"
-        },
-        {
             "name": "Volumetric Clouds (debug)",
             "type": "cppvsdbg",
             "request": "launch",
             "program": "${workspaceFolder}\\build\\debug\\bin\\VulkanFramework.exe",
             "args": ["--project", "volumetric_clouds"],
-            "cwd": "${workspaceFolder}\\build\\debug\\bin",
-            "preLaunchTask": "Build (debug)",
-            "console": "integratedTerminal"
-        },
-        {
-            "name": "Standalone Demo (debug)",
-            "type": "cppvsdbg",
-            "request": "launch",
-            "program": "${workspaceFolder}\\build\\debug\\bin\\StandaloneDemo.exe",
-            "args": [],
             "cwd": "${workspaceFolder}\\build\\debug\\bin",
             "preLaunchTask": "Build (debug)",
             "console": "integratedTerminal"

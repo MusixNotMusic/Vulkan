@@ -6,7 +6,6 @@
 | --- | --- |
 | 太阳系 `solar_system` | [`projects/solar_system/README.md`](../projects/solar_system/README.md) |
 | 场景模板 `scene_template` | [`projects/scene_template/README.md`](../projects/scene_template/README.md) |
-| 地形森林 `terrain_forest` | [`projects/terrain_forest/README.md`](../projects/terrain_forest/README.md) |
 | PBR 体积云 `volumetric_clouds` | [`projects/volumetric_clouds/README.md`](../projects/volumetric_clouds/README.md) |
 | RDR2 云 + 物理大气 `rdr2_clouds` | [`projects/rdr2_clouds/README.md`](../projects/rdr2_clouds/README.md) |
 | RDR2 云 v2 `rdr2_clouds_v2` | [`projects/rdr2_clouds_v2/README.md`](../projects/rdr2_clouds_v2/README.md) |
@@ -15,13 +14,12 @@
 | DSDF 玻璃杯 `glass_cup` | [`projects/glass_cup/README.md`](../projects/glass_cup/README.md) |
 | BVH 实时光追展厅 `bvh_scene` | [`projects/bvh_scene/README.md`](../projects/bvh_scene/README.md) |
 | 鲸鱼女孩 PBR `whale_girl` | [`projects/whale_girl/README.md`](../projects/whale_girl/README.md) |
-| 独立 exe `StandaloneDemo` | [`projects/standalone_demo/README.md`](../projects/standalone_demo/README.md) |
 
 ## 多项目架构
 
 - 共享 `engine_core` 静态库（窗口、Vulkan、纹理、文字、渲染、热重载）、`shaders/` 与 `assets/`。
-- 场景项目编译为独立 DLL（`solar_system.dll`、`scene_template.dll`、`terrain_forest.dll`、`volumetric_clouds.dll`、`rdr2_clouds.dll`、`rdr2_clouds_v2.dll`、`whale_girl.dll`、`stanford_dragon.dll`、`water_pool.dll`、`glass_cup.dll`、`bvh_scene.dll`），由统一 runner（`VulkanFramework.exe --project <id>`）选择并热重载。
-- 独立 exe 项目（`StandaloneDemo.exe`）通过公共 `AppEntryPoints` 内建场景，链接 `engine_core`，不走 DLL。
+- 场景项目编译为独立 DLL（`solar_system.dll`、`scene_template.dll`、`volumetric_clouds.dll`、`rdr2_clouds.dll`、`rdr2_clouds_v2.dll`、`whale_girl.dll`、`stanford_dragon.dll`、`water_pool.dll`、`glass_cup.dll`、`bvh_scene.dll`），由统一 runner（`VulkanFramework.exe --project <id>`）选择并热重载。
+- 引擎同时支持通过 `EngineOptions::builtinApp` / `fw::AppEntryPoints` 将场景代码直接链接进独立 exe（不走 DLL 与热重载）。
 - 新项目只需增加源码、`CMakeLists.txt` 和 `projects/projects.manifest` 条目，不需要改引擎。
 - Debug 默认启用 Khronos validation。
 
@@ -37,7 +35,6 @@ VulkanFramework.exe --list-projects
 # 运行指定项目
 VulkanFramework.exe --project solar_system
 VulkanFramework.exe --project scene_template
-VulkanFramework.exe --project terrain_forest
 VulkanFramework.exe --project volumetric_clouds
 VulkanFramework.exe --project rdr2_clouds
 VulkanFramework.exe --project rdr2_clouds_v2
@@ -46,9 +43,6 @@ VulkanFramework.exe --project stanford_dragon
 VulkanFramework.exe --project water_pool
 VulkanFramework.exe --project glass_cup
 VulkanFramework.exe --project bvh_scene
-
-# 独立 exe 项目（内置场景，不加载 DLL）
-StandaloneDemo.exe
 ```
 
 场景项目注册在 `projects/projects.manifest`：
@@ -56,7 +50,6 @@ StandaloneDemo.exe
 ```
 solar_system|Solar System
 scene_template|Scene Template
-terrain_forest|Terrain Forest
 volumetric_clouds|Volumetric Clouds
 whale_girl|Whale Girl PBR Stage
 rdr2_clouds|Atmospheric Clouds (RDR2-Style)
@@ -87,7 +80,7 @@ bvh_scene|BVH Ray-Traced Gallery (Lights / Multi-Object)
 6. 热重载：`.\dev.cmd -Project <id>` 或 `./dev.sh --project <id>`。
 7. 项目详细文档放在 `projects/<id>/README.md`。
 
-项目之间共享 `engine_core`、`shaders/`、`assets/` 和渲染器；如果需要完全不同的渲染管线，可参考 `projects/standalone_demo`，创建自己的 exe 并链接 `engine_core`。
+项目之间共享 `engine_core`、`shaders/`、`assets/` 和渲染器；如果需要完全不同的渲染管线，可创建独立 exe 并链接 `engine_core`。
 
 ### 新增一个独立 exe 项目
 
@@ -119,11 +112,6 @@ bvh_scene|BVH Ray-Traced Gallery (Lights / Multi-Object)
 | --- | --- | --- |
 | 场景 DLL | `<id>.dll` | 复用当前场景渲染器、热重载、快速迭代 |
 | 独立 exe | `<Name>.exe` | 自定义渲染管线/入口，或工具程序 |
-| 内置场景 exe | `StandaloneDemo.exe` | 示例/模板，链接 `engine_core` 不走 DLL |
-
-| 场景项目 DLL | 独立 exe |
-| --- | --- |
-| ![scene template](../docs/scene_template.png) | ![standalone](../docs/standalone.png) |
 
 ### 通用热键
 
@@ -163,7 +151,6 @@ bvh_scene|BVH Ray-Traced Gallery (Lights / Multi-Object)
 build/debug/bin/VulkanFramework.exe
 build/debug/bin/solar_system.dll
 build/debug/bin/scene_template.dll
-build/debug/bin/terrain_forest.dll
 build/debug/bin/volumetric_clouds.dll
 build/debug/bin/rdr2_clouds.dll
 build/debug/bin/rdr2_clouds_v2.dll
@@ -172,7 +159,6 @@ build/debug/bin/stanford_dragon.dll
 build/debug/bin/water_pool.dll
 build/debug/bin/glass_cup.dll
 build/debug/bin/bvh_scene.dll
-build/debug/bin/StandaloneDemo.exe
 build/debug/bin/shaders/
 build/debug/bin/assets/textures/
 build/debug/bin/shader_cache/
@@ -204,7 +190,6 @@ cmake --build build/vs --config Debug
 ./run.sh                                  # 构建并运行默认项目
 ./build.sh -Config release
 ./build/debug/bin/VulkanFramework.exe --project solar_system --frames 180
-./build/debug/bin/StandaloneDemo.exe --frames 180
 ```
 
 这些脚本只是用 `cygpath` 转换路径后调用现有 PowerShell 工具链，无需额外安装依赖（Git for Windows 自带 `powershell.exe` 和 `cygpath`）。
@@ -222,12 +207,7 @@ cmake --build build/vs --config Debug
 - 许可证：**CC BY 4.0**（https://creativecommons.org/licenses/by/4.0/）
 - 完整文件列表与说明：`assets/textures/ATTRIBUTION.md`
 
-**地形森林**：
-
-- `terrain_grass.jpg` — [ambientCG Grass004](https://ambientcg.com/view?id=Grass004)，**CC0 1.0**（仅使用颜色贴图）。
-- `day_sky.png` — 由 `tools/generate_sky.py` 程序化生成，可随时重建（CC0）。
-
-**体积云（WDAS Cloud 数据集）**：
+**WDAS Cloud 体积云**：
 
 - `assets/disney_cloud/wdas_cloud_eighth_density.r8v` — 由 WDAS Cloud Data Set 的 `wdas_cloud_eighth.vdb` 转换的 250×170×307 R8 三维密度纹理（12.44 MiB）。原数据 **© 2017 Disney Enterprises, Inc.**，**CC BY-SA 3.0**（https://creativecommons.org/licenses/by-sa/3.0/）；参考照片 **Kevin Udy**，Colorado Clouds Blog（https://coclouds.com/436/cumulus/2012-07-26/），同为 **CC BY-SA 3.0**。
 - 来源仓库：https://github.com/datalad-datasets/disneyanimation-cloud ；官方归档：https://assets.disneyanimation.com/wdas_cloud.zip （`wdas_cloud/README.txt`）。
@@ -254,8 +234,7 @@ cmake --build build/vs --config Debug
 应用 HUD 内也会显示对应来源。需要重新下载/重建资源：
 
 ```powershell
-.\tools\download_textures.ps1        # 太阳系纹理 + Grass004
-python tools\generate_sky.py         # 重建地形场景天空
+.\tools\download_textures.ps1        # 太阳系纹理
 python tools\download_disney_cloud.py  # 按 Range 下载 WDAS 选定文件到 build/disney_cloud_src
 micromamba run -p build/vdb_env python tools\convert_disney_cloud.py  # 需要 OpenVDB Python，重建 .r8v
 # 已存在则跳过；-Force 覆盖
@@ -290,7 +269,6 @@ micromamba run -p build/vdb_env python tools\convert_disney_cloud.py  # 需要 O
 │  ├─ projects.manifest      # 场景项目注册表（id|显示名）
 │  ├─ solar_system/          # 太阳系场景 DLL（README.md 为详细文档，下同）
 │  ├─ scene_template/        # 第二示例场景 DLL
-│  ├─ terrain_forest/        # 程序化地形 + 森林场景 DLL
 │  ├─ volumetric_clouds/     # PBR 体积云场景 DLL
 │  ├─ rdr2_clouds/           # RDR2 风格程序化体积云 + 双层天气模拟 + EGSR 2020 物理大气场景 DLL（src/App.cpp、src/WeatherSimulation.{h,cpp}）
 │  ├─ rdr2_clouds_v2/        # RDR2 体积云 v2：时域重投影 + 半分辨率历史累积 + 线性 HDR 合成 + 调试视图场景 DLL
@@ -298,8 +276,7 @@ micromamba run -p build/vdb_env python tools\convert_disney_cloud.py  # 需要 O
 │  ├─ water_pool/            # 泳池水体 PBR：BRDF 反射 + BTDF 折射/焦散/吸收 + BSSRDF 体积散射场景 DLL
 │  ├─ glass_cup/             # DSDF 玻璃杯：狄拉克δ反射/折射 + 多界面路径 + 色散/吸收场景 DLL
 │  ├─ bvh_scene/             # BVH 实时光线追踪展厅：运行时 SAH BVH + 多物体/多光源 + 反射/折射/软阴影场景 DLL
-│  ├─ whale_girl/            # 鲸鱼女孩 PBR 棋盘舞台 + 动画骨架场景 DLL
-│  └─ standalone_demo/       # 独立 exe（内置 AppEntryPoints）
+│  └─ whale_girl/            # 鲸鱼女孩 PBR 棋盘舞台 + 动画骨架场景 DLL
 ├─ cmake/
 │  ├─ ProjectHelpers.cmake   # fw_add_scene_project / fw_stage_runtime
 │  └─ ProjectRegistry.h.in   # 生成项目注册头文件
@@ -315,7 +292,7 @@ micromamba run -p build/vdb_env python tools\convert_disney_cloud.py  # 需要 O
 │  ├─ rdr2_clouds_v2_temporal.frag # v2 时域解析：重投影、历史拒绝、3×3 邻域钳制、累积混合、调试视图
 │  ├─ rdr2_clouds_v2_composite.frag # v2 全分辨率合成：Catmull-Rom 上采样 + 曝光/ACES（调试模式旁路）
 │  └─ text.vert / text.frag      # 文字 billboard
-├─ assets/textures/          # 2K 行星纹理 + 草地纹理 + 程序化天空 + ATTRIBUTION.md
+├─ assets/textures/          # 2K 行星纹理 + ATTRIBUTION.md
 ├─ assets/disney_cloud/      # WDAS 云密度三维纹理（.r8v）+ ATTRIBUTION.md
 ├─ assets/rdr2_clouds/       # 程序化云与大气资源：shape_noise.v4d、detail_noise.v4d、atmosphere_lut.h2d、weather.png / weather_preview.jpg 静态参考基线
 ├─ assets/whale_girl/        # 鲸鱼女孩蒙皮模型 fish2.model + PBR 贴图对 + 棋盘/天空/阴影程序化资源 + ATTRIBUTION.md
@@ -326,7 +303,6 @@ micromamba run -p build/vdb_env python tools\convert_disney_cloud.py  # 需要 O
 │  ├─ build.ps1 / dev.ps1     # dev.ps1 支持 -Project
 │  ├─ vs-env.ps1
 │  ├─ download_textures.ps1
-│  ├─ generate_sky.py         # 生成地形场景 equirect 天空
 │  ├─ download_disney_cloud.py # Range 下载 WDAS VDB/参考文件
 │  ├─ convert_disney_cloud.py # OpenVDB 密度 → .r8v 体积
 │  ├─ export_whale_girl_model.py    # Blender 导出 FISH2_rig_r002 → fish2.model
@@ -457,7 +433,7 @@ fw::FrameOutput {
   4. 失败保留旧模块。
 - 纹理和 Vulkan 资源归引擎所有，项目 DLL 只产生 CPU 数据，因此热切换安全。
 - **项目状态会重置**（相机、时间、选中行星）。需要持久状态请自行序列化。
-- `StandaloneDemo.exe` 是内建场景，不经过 DLL；F6 不生效，修改后需要重新编译 exe。
+- 使用 `builtinApp` 将场景直接链接进独立 exe 时，不经过 DLL 与热重载；F6 不生效，修改后需要重新编译 exe。
 
 ### 边界
 
@@ -595,7 +571,7 @@ out->cloudMistStrength   = 0.95f;                  // 雾气强度（<= 0 关闭
 - v6 扩展 `CloudSettings` 时域字段（v2 时域重投影/历史累积）；
 - v7 新增 `MeshDraw` 透射字段 `transmission` / `ior` / `thicknessScale` / `attenuationDistance` / `dispersion` / `transmissionRoughness` 及材质标志 `MATERIAL_PBR_TRANSMISSIVE` / `MATERIAL_PBR_BTDF_ONLY` / `MATERIAL_PBR_BSSRDF` / `MATERIAL_PBR_WATER_POOL` / `MATERIAL_PBR_POOL_TILES` / `MATERIAL_PBR_GLASS_DSDF` / `MATERIAL_PBR_BVH_SCENE`。
 
-修改 `AppApi.h` / `engine/` 后所有场景 DLL 与 `StandaloneDemo` 需要一起重新编译。矩阵、光照、阴影球、环参数和云参数见 `engine/include/framework/AppApi.h`。
+修改 `AppApi.h` / `engine/` 后所有场景 DLL（以及任何链接 `engine_core` 的独立 exe）需要一起重新编译。矩阵、光照、阴影球、环参数和云参数见 `engine/include/framework/AppApi.h`。
 
 ## 扩展建议
 
@@ -633,13 +609,11 @@ VulkanFramework.exe [options]
 ```powershell
 .\build\debug\bin\VulkanFramework.exe --project solar_system --frames 180 --vsync off
 .\build\debug\bin\VulkanFramework.exe --project scene_template --frames 60 --vsync off
-.\build\debug\bin\VulkanFramework.exe --project terrain_forest --frames 60 --vsync off
 .\build\debug\bin\VulkanFramework.exe --project volumetric_clouds --frames 60 --vsync off
 .\build\debug\bin\VulkanFramework.exe --project rdr2_clouds --frames 24 --vsync off --screenshot rdr2.tga
 .\build\debug\bin\VulkanFramework.exe --project whale_girl --frames 60 --vsync off --screenshot whale.tga
 .\build\debug\bin\VulkanFramework.exe --project glass_cup --frames 12 --vsync off
 .\build\debug\bin\VulkanFramework.exe --project bvh_scene --frames 2 --vsync off
-.\build\debug\bin\StandaloneDemo.exe --frames 60 --vsync off
 ```
 
 ## 打包发布
@@ -664,7 +638,6 @@ dist/
 │  ├─ VulkanFramework.exe
 │  ├─ solar_system.dll
 │  ├─ scene_template.dll
-│  ├─ terrain_forest.dll
 │  ├─ volumetric_clouds.dll
 │  ├─ rdr2_clouds.dll
 │  ├─ rdr2_clouds_v2.dll
@@ -673,7 +646,6 @@ dist/
 │  ├─ water_pool.dll
 │  ├─ glass_cup.dll
 │  ├─ bvh_scene.dll
-│  ├─ StandaloneDemo.exe
 │  ├─ shaders/ assets/
 │  ├─ glslc.exe vulkan-1.dll
 │  ├─ MSVCP140.dll VCRUNTIME140*.dll
@@ -685,14 +657,14 @@ dist/
 
 发布包已经包含：
 
-- Release 构建的 runner + 全部场景项目 DLL + 独立 exe
+- Release 构建的 runner + 全部场景项目 DLL
 - GLSL shader + 在线纹理 + 各项目资源
 - `glslc.exe`（Shader 热重载，不需要 Vulkan SDK）
 - `vulkan-1.dll`（app-local loader）
 - VC++ 运行库（不需要安装 VC++ Redistributable）
 - 每个项目的 `start-<id>.cmd`、中文 README、第三方许可证说明
 
-解压后双击 `start.cmd`（默认太阳系）或 `start-scene_template.cmd` / `start-terrain_forest.cmd` / `start-volumetric_clouds.cmd` / `start-rdr2_clouds.cmd` / `start-rdr2_clouds_v2.cmd` / `start-whale_girl.cmd` / `start-stanford_dragon.cmd` / `start-water_pool.cmd` / `start-glass_cup.cmd` / `start-bvh_scene.cmd` / `start-standalone.cmd`；目标机器仍需要支持 Vulkan 1.3 的显卡驱动。
+解压后双击 `start.cmd`（默认太阳系）或 `start-scene_template.cmd` / `start-volumetric_clouds.cmd` / `start-rdr2_clouds.cmd` / `start-rdr2_clouds_v2.cmd` / `start-whale_girl.cmd` / `start-stanford_dragon.cmd` / `start-water_pool.cmd` / `start-glass_cup.cmd` / `start-bvh_scene.cmd`；目标机器仍需要支持 Vulkan 1.3 的显卡驱动。
 
 > 发布包目录需要可写（会创建 `shader_cache/`、`hot_modules/`）。
 > 不要只拷贝 exe；整个 `VulkanSolarSystem-win64` 文件夹一起分发。
@@ -709,7 +681,7 @@ dist/
 机器上 Epic Online Services 的隐式 Vulkan layer 注册项指向了不存在的文件；与项目无关，可删除对应注册表项或忽略。
 
 **修改项目代码没有热切换**
-请通过 `dev.cmd -Project <id>` 启动，或手动 `cmake --build --target <id>`；也可以按 `F6` 强制重载。构建失败时旧模块继续运行。独立 exe（StandaloneDemo）需要重新编译。
+请通过 `dev.cmd -Project <id>` 启动，或手动 `cmake --build --target <id>`；也可以按 `F6` 强制重载。构建失败时旧模块继续运行。使用 `builtinApp` 的独立 exe 需要重新编译。
 
 **修改 Shader 后报错**
 看控制台 glslc 输出；旧管线会继续渲染。修复保存后约 0.5 秒自动恢复，或按 `F5`。
@@ -726,7 +698,6 @@ dist/
 - 多项目冒烟测试通过（Khronos validation 无错误，仅环境自带的 Epic EOS loader JSON 噪声）：
   - `VulkanFramework.exe --project solar_system`
   - `VulkanFramework.exe --project scene_template`
-  - `VulkanFramework.exe --project terrain_forest`
   - `VulkanFramework.exe --project volumetric_clouds`
   - `VulkanFramework.exe --project rdr2_clouds`
   - `VulkanFramework.exe --project rdr2_clouds_v2`
@@ -735,9 +706,8 @@ dist/
   - `VulkanFramework.exe --project glass_cup`
   - `VulkanFramework.exe --project bvh_scene`
   - `VulkanFramework.exe --project whale_girl`
-  - `StandaloneDemo.exe`（内置场景，无 DLL）
 - Shader 自动重编译、编译失败回退、修复恢复。
-- 场景项目 DLL 自动构建/热切换；`scene_template` 与 `terrain_forest` 实测热重载成功（`App module reloaded (#1)`）。
+- 场景项目 DLL 自动构建/热切换；`scene_template` 实测热重载成功（`App module reloaded (#1)`）。
 - 窗口缩放（MSAA resources + swapchain 重建）。
 - 4× MSAA；土星环阴影、行星近景、地球/月球、轨道标签实际截图验证。
 - 体积云、RDR2 云/物理大气、RDR2 云 v2、斯坦福龙、泳池水体、DSDF 玻璃杯、BVH 实时光追展厅与鲸鱼女孩的专项验证细节分别见各项目 README（`projects/<id>/README.md`），均包含 Debug validation 覆盖与 `--screenshot` 实际回读截图。
@@ -745,20 +715,16 @@ dist/
 - `dist/VulkanSolarSystem-win64.zip` 解压到独立临时目录后启动通过：
   - `start.cmd`（太阳系）
   - `start-scene_template.cmd`
-  - `start-terrain_forest.cmd`
   - `start-volumetric_clouds.cmd`（WDAS Cloud，加载包内 `assets/disney_cloud/wdas_cloud_eighth_density.r8v`）
   - `start-rdr2_clouds.cmd` / `start-rdr2_clouds_v2.cmd`（RDR2 云，加载包内 `assets/rdr2_clouds/`）
   - `start-stanford_dragon.cmd` / `start-water_pool.cmd` / `start-glass_cup.cmd`（各自 `assets/<project>/`）
   - `start-bvh_scene.cmd`（场景与 BVH 运行时程序化生成）
   - `start-whale_girl.cmd`（鲸鱼女孩 PBR 棋盘舞台，加载包内 `assets/whale_girl/`）
-  - `start-standalone.cmd`
   - 使用包内 `glslc.exe`、app-local `vulkan-1.dll`，冒烟无错误。
 
 ## Credits
 
 - Textures: [Solar System Scope](https://www.solarsystemscope.com/textures/) / INOVE — **CC BY 4.0**.
-- Grass texture: [ambientCG Grass004](https://ambientcg.com/view?id=Grass004) — **CC0 1.0**.
-- Terrain scene sky: generated by `tools/generate_sky.py` (CC0).
 - Volumetric cloud density: **Walt Disney Animation Studios Cloud Data Set** © 2017 Disney Enterprises, Inc. — **CC BY-SA 3.0** (https://creativecommons.org/licenses/by-sa/3.0/). Reference photograph by **Kevin Udy**, Colorado Clouds Blog — **CC BY-SA 3.0**. Converted to an R8 volume by `tools/convert_disney_cloud.py`; see `assets/disney_cloud/ATTRIBUTION.md`.
 - Whale Girl (大肥鱼 v2) character model, PBR textures and `FISH2_posetest_jog` action: [azwosile/DeepSeek-whale-girl-3D](https://github.com/azwosile/DeepSeek-whale-girl-3D) — **CC BY-NC-SA 4.0** (non-commercial, share-alike; source repository code is MIT). Adapted into `assets/whale_girl/` by `tools/export_whale_girl_model.py` and `tools/pack_whale_girl_textures.py`; see `assets/whale_girl/ATTRIBUTION.md`.
 - Whale Girl stage backdrop (`checker_base.png`, `checker_aux.png`, `shadow_blob.png`, `studio_sky.png`): procedurally generated by `tools/generate_whale_girl_backdrop.py` — **CC0**.
