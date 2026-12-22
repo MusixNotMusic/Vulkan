@@ -109,6 +109,7 @@ private:
         bool transparent = false;
         bool additive = false;
         bool overlay = false;
+        int bvhAccelVariant = 0;  // 0 default, 1 DDA, 2 octree, 3 VDB, 4 SDF
     };
 
     struct TextDrawRange {
@@ -175,6 +176,7 @@ private:
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
 
     VkPipeline opaquePipeline_ = VK_NULL_HANDLE;
+    VkPipeline bvhAccelPipelines_[4] = {};
     VkPipeline transparentPipeline_ = VK_NULL_HANDLE;
     VkPipeline additivePipeline_ = VK_NULL_HANDLE;
     VkPipeline overlayPipeline_ = VK_NULL_HANDLE;

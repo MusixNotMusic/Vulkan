@@ -26,7 +26,7 @@
 | `stanford_dragon` | DLL | 斯坦福龙 PBR：BRDF 反射 + BTDF 透射/厚度衰减/色散 + BSSRDF 次表面散射 | [`projects/stanford_dragon/README.md`](projects/stanford_dragon/README.md) |
 | `water_pool` | DLL | 石材甲板泳池：BRDF 水面反射 + BTDF 折射/马赛克/焦散 + BSSRDF 体积散射，可穿越水面 | [`projects/water_pool/README.md`](projects/water_pool/README.md) |
 | `glass_cup` | DLL | DSDF 狄拉克δ分布玻璃杯：胡桃木桌、白墙与单扇窗、平行阳光光斑/杯影/焦散、棋盘瓷砖地面 | [`projects/glass_cup/README.md`](projects/glass_cup/README.md) |
-| `bvh_scene` | DLL | BVH 实时光追展厅：运行时 SAH BVH、152 图元/31 材质/6 光源、NEE 软阴影、反射/折射/全反射 | [`projects/bvh_scene/README.md`](projects/bvh_scene/README.md) |
+| `bvh_scene` | DLL | BVH 实时光追展厅：运行时 SAH BVH + 可切换 DDA/Octree/VDB/SDF 对比加速结构、152 图元/31 材质/6 光源、NEE 软阴影、反射/折射/全反射 | [`projects/bvh_scene/README.md`](projects/bvh_scene/README.md) |
 | `whale_girl` | DLL | 鲸鱼女孩 PBR 棋盘舞台：151k 三角形蒙皮模型、63 骨骼、228 帧动作、骨架叠加 | [`projects/whale_girl/README.md`](projects/whale_girl/README.md) |
 
 所有场景项目注册在 [`projects/projects.manifest`](projects/projects.manifest)；截图统一位于 [`docs/`](docs/)，各项目 README 内嵌了对应截图。
@@ -36,7 +36,7 @@
 - **混合多项目架构**：`engine_core` 静态库 + 场景 DLL + 独立 exe；`--project <id>` 选择项目，`--list-projects` 查看全部。
 - **Shader 热重载 + C++ 场景 DLL 热重载**：保存代码/着色器不重启窗口；编译失败保留上一份可用管线/DLL。
 - **Vulkan 1.3 自包含渲染器**：dynamic rendering、2 frames in flight、4× MSAA、ACES tone mapping、WIC 2D/3D/H2D1/动态纹理、GDI 中文文字与碰撞避让；无 GLFW/GLM/stb/ImGui 依赖。
-- **现代渲染专题**：GGX PBR 与法线贴图、体积云与物理大气、BRDF/BTDF/BSSRDF、DSDF 多界面玻璃光线追踪、SAH BVH 实时光线追踪。
+- **现代渲染专题**：GGX PBR 与法线贴图、体积云与物理大气、BRDF/BTDF/BSSRDF、DSDF 多界面玻璃光线追踪、SAH BVH 与 DDA/Octree/VDB/SDF 对比加速结构实时光线追踪。
 - **完整工程链**：CMake/Ninja、Debug validation、Release 打包脚本（含运行库、`vulkan-1.dll`、`glslc.exe` 与全部场景资源）。
 - **可复现资源**：程序化生成脚本 + 第三方资产署名与许可证清单。
 

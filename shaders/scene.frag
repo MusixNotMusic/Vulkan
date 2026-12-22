@@ -1,5 +1,9 @@
 #version 460
 
+#ifndef BVH_ACCEL_VARIANT
+#define BVH_ACCEL_VARIANT 0
+#endif
+
 layout(location = 0) in vec3 vWorldPosition;
 layout(location = 1) in vec3 vNormal;
 layout(location = 2) in vec2 vUV;
@@ -1745,19 +1749,22 @@ vec3 gcShadeGlassCupScene(vec3 ro, vec3 rd, vec3 rayDx, vec3 rayDy) {
 // many primitives, several emitters and glossy/refractive surfaces. The scene
 // geometry, materials and lights are generated on the CPU in
 // projects/bvh_scene/src/App.cpp, where a SAH BVH is built and packed into a
-// 128x128 RGBA8 data texture uploaded through EngineApi::createDynamicTexture2D:
+// 256x256 RGBA8 data texture uploaded through EngineApi::createDynamicTexture2D:
 //   * header floats at texel 0..3: nodeCount, primCount, matCount, lightCount
 //   * BVH nodes from texel 8 (4 texels = 16 bytes each): 16-bit UNORM AABB
 //     min/max in [-8,8] + 16-bit child0 + 16-bit child1 (leaf flag 0x8000 with
 //     primitive count in low bits, otherwise right child index)
 //   * primitive records from texel 2056 (5 texels = 10 u16 each): header
-//     (material << 2 | type), then 9 geometry values (16-bit quantized [-8,8]:
-//     sphere center+radius / AABB min+max / Y cylinder / triangle vertices)
+//     (flags << 9 | material << 2 | type), then 9 geometry values (16-bit
+//     quantized [-8,8]: sphere center+radius / AABB min+max / Y cylinder /
+//     triangle vertices); bit 9 = transparent (glass), bit 10 = emissive
 //   * material records from texel 3336 (6 texels = 12 u16 each): albedo rgb,
 //     roughness, metallic, transmission, emission rgb (x16), ior-1, pattern/4,
 //     pulse flag — all 16-bit normalized
 //   * light records from texel 3576 (7 texels = 13 u16 each): type, center xyz,
 //     A xyz (radius for sphere lights), B xyz, emission rgb (x16)
+//   * comparison accelerator region from texel 4096: selected mode data
+//     (DDA cell lists / octree / sparse VDB-style hierarchy / SDF atlas)
 // The tracer uses next-event estimation with fixed area-light tap grids and
 // BVH shadow rays plus an iterative weighted ray stack for glossy/metal
 // reflections and Fresnel reflection/refraction of glass.
@@ -1765,9 +1772,13 @@ vec3 gcShadeGlassCupScene(vec3 ro, vec3 rd, vec3 rayDx, vec3 rayDy) {
 //   textureId -> uTexture = packed BVH scene data (dynamic RGBA8 2D texture)
 //   specular  = render mode: 0 full ray tracing, 1 direct lighting + shadows
 //               only, 2 full ray tracing with brute-force traversal (no BVH)
+//   baseColor.a = supersampling count (1..4)
+//   roughness = shadow quality: 0 performance (1 tap / no orb shadows),
+//               1 balanced (2 taps / no orb shadows), 2 quality (4 taps + orb shadows)
+//   metallic = accelerator: 0 SAH BVH, 1 DDA grid, 2 octree, 3 sparse VDB, 4 SDF sphere tracing
 //   baseColor.rgb = unused (1,1,1); skyParams.x = animation time
 // ---------------------------------------------------------------------------
-const int BVH_TEX_W = 128;
+const int BVH_TEX_W = 256;
 const int BVH_NODE_TEX = 8;
 const int BVH_MAX_NODES = 512;
 const int BVH_PRIM_TEX = 2056;
@@ -1778,8 +1789,29 @@ const int BVH_LIGHT_TEX = 3576;
 const int BVH_MAX_LIGHTS = 8;
 const float BVH_QSTEP = 16.0 / 65535.0;
 const float BVH_EPS = 0.0016;
-const int BVH_MAX_DEPTH = 2;
-const int BVH_RAY_STACK = 10;
+const int BVH_MAX_DEPTH = 3;
+const int BVH_RAY_STACK = 4;
+const int BVH_NODE_STACK = 16;
+const int BVH_PRIM_TRANSPARENT = 1 << 9;
+const int BVH_PRIM_EMISSIVE = 1 << 10;
+
+// Comparison accelerators (layout mirrored in App.cpp).
+const int BVH_ACCEL_TEX = 4096;
+const vec3 BVH_WORLD_MIN = vec3(-6.8, -0.25, -6.8);
+const vec3 BVH_WORLD_MAX = vec3(6.8, 5.45, 6.8);
+const ivec3 BVH_DDA_DIM = ivec3(24, 12, 24);
+const int BVH_DDA_CELL_TEX = 16;
+const int BVH_OCT_NODE_TEX = 16;
+const int BVH_OCT_MAX_NODES = 512;
+const int BVH_OCT_PRIM_TEX = 16 + BVH_OCT_MAX_NODES * 4;
+const ivec3 BVH_VDB_DIM = ivec3(32, 16, 32);
+const ivec3 BVH_VDB_ROOT_DIM = ivec3(8, 4, 8);
+const int BVH_VDB_ROOT_TEX = 16;
+const int BVH_VDB_LEAF_TEX = 272;
+const ivec3 BVH_SDF_DIM = ivec3(32, 16, 32);
+const int BVH_SDF_ATLAS_TEX = BVH_ACCEL_TEX + 256;
+const int BVH_SDF_MAX_STEPS = 160;
+const float BVH_SDF_MAX_DIST = 1.0;
 
 vec4 bvhTexel(int texel) {
     return texelFetch(uTexture, ivec2(texel % BVH_TEX_W, texel / BVH_TEX_W), 0);
@@ -1984,41 +2016,166 @@ bool bvhTriangle(vec3 ro, vec3 rd, vec3 v0, vec3 v1, vec3 v2, out float tHit, ou
     return true;
 }
 
-bool bvhPrimHit(int idx, vec3 ro, vec3 rd, out float tHit, out vec3 nOut, out int matId) {
+bool bvhPrimHit(int idx, vec3 ro, vec3 rd, out float tHit, out vec3 nOut, out int matId,
+                out int primFlags) {
     int b = BVH_PRIM_TEX + idx * 5;
     vec4 p0 = bvhTexel(b);
+    int hdr = int(bvhByte(p0.r) + bvhByte(p0.g) * 256.0);
+    int type = hdr & 3;
+    matId = (hdr >> 2) & 0x7F;
+    primFlags = hdr & (BVH_PRIM_TRANSPARENT | BVH_PRIM_EMISSIVE);
+    float g0 = bvhCoord2(p0.b, p0.a);
+    if (type == 0) {
+        vec4 p1 = bvhTexel(b + 1);
+        vec4 p2 = bvhTexel(b + 2);
+        return bvhSphere(ro, rd, vec3(g0, bvhCoord2(p1.r, p1.g), bvhCoord2(p1.b, p1.a)),
+                         bvhCoord2(p2.r, p2.g), tHit, nOut);
+    }
+    if (type == 1) {
+        vec4 p1 = bvhTexel(b + 1);
+        vec4 p2 = bvhTexel(b + 2);
+        vec4 p3 = bvhTexel(b + 3);
+        return bvhBox(ro, rd,
+                      vec3(g0, bvhCoord2(p1.r, p1.g), bvhCoord2(p1.b, p1.a)),
+                      vec3(bvhCoord2(p2.r, p2.g), bvhCoord2(p2.b, p2.a), bvhCoord2(p3.r, p3.g)),
+                      tHit, nOut);
+    }
+    if (type == 2) {
+        vec4 p1 = bvhTexel(b + 1);
+        vec4 p2 = bvhTexel(b + 2);
+        return bvhCylinder(ro, rd, g0, bvhCoord2(p1.r, p1.g), bvhCoord2(p1.b, p1.a),
+                           bvhCoord2(p2.r, p2.g), bvhCoord2(p2.b, p2.a), tHit, nOut);
+    }
     vec4 p1 = bvhTexel(b + 1);
     vec4 p2 = bvhTexel(b + 2);
     vec4 p3 = bvhTexel(b + 3);
     vec4 p4 = bvhTexel(b + 4);
+    return bvhTriangle(ro, rd,
+                       vec3(g0, bvhCoord2(p1.r, p1.g), bvhCoord2(p1.b, p1.a)),
+                       vec3(bvhCoord2(p2.r, p2.g), bvhCoord2(p2.b, p2.a), bvhCoord2(p3.r, p3.g)),
+                       vec3(bvhCoord2(p3.b, p3.a), bvhCoord2(p4.r, p4.g), bvhCoord2(p4.b, p4.a)),
+                       tHit, nOut);
+}
+
+bool bvhPrimShadowHit(int idx, vec3 ro, vec3 rd, float tMax) {
+    int b = BVH_PRIM_TEX + idx * 5;
+    vec4 p0 = bvhTexel(b);
     int hdr = int(bvhByte(p0.r) + bvhByte(p0.g) * 256.0);
-    int type = hdr & 3;
-    matId = hdr >> 2;
-    float g0 = bvhCoord2(p0.b, p0.a);
-    float g1 = bvhCoord2(p1.r, p1.g);
-    float g2 = bvhCoord2(p1.b, p1.a);
-    float g3 = bvhCoord2(p2.r, p2.g);
-    float g4 = bvhCoord2(p2.b, p2.a);
-    float g5 = bvhCoord2(p3.r, p3.g);
-    float g6 = bvhCoord2(p3.b, p3.a);
-    float g7 = bvhCoord2(p4.r, p4.g);
-    float g8 = bvhCoord2(p4.b, p4.a);
-    if (type == 0) {
-        return bvhSphere(ro, rd, vec3(g0, g1, g2), g3, tHit, nOut);
-    } else if (type == 1) {
-        return bvhBox(ro, rd, vec3(g0, g1, g2), vec3(g3, g4, g5), tHit, nOut);
-    } else if (type == 2) {
-        return bvhCylinder(ro, rd, g0, g1, g2, g3, g4, tHit, nOut);
+    if ((hdr & BVH_PRIM_TRANSPARENT) != 0) {
+        return false;
     }
-    return bvhTriangle(ro, rd, vec3(g0, g1, g2), vec3(g3, g4, g5), vec3(g6, g7, g8), tHit, nOut);
+    int type = hdr & 3;
+    float g0 = bvhCoord2(p0.b, p0.a);
+    if (type == 0) {
+        vec4 p1 = bvhTexel(b + 1);
+        vec4 p2 = bvhTexel(b + 2);
+        vec3 cen = vec3(g0, bvhCoord2(p1.r, p1.g), bvhCoord2(p1.b, p1.a));
+        float rad = bvhCoord2(p2.r, p2.g);
+        vec3 oc = ro - cen;
+        float bq = dot(oc, rd);
+        float cq = dot(oc, oc) - rad * rad;
+        float h = bq * bq - cq;
+        if (h < 0.0) {
+            return false;
+        }
+        float s = sqrt(h);
+        float t = -bq - s;
+        if (t < BVH_EPS) {
+            t = -bq + s;
+        }
+        return t > BVH_EPS && t < tMax;
+    }
+    if (type == 1) {
+        vec4 p1 = bvhTexel(b + 1);
+        vec4 p2 = bvhTexel(b + 2);
+        vec4 p3 = bvhTexel(b + 3);
+        vec3 bmin = vec3(g0, bvhCoord2(p1.r, p1.g), bvhCoord2(p1.b, p1.a));
+        vec3 bmax = vec3(bvhCoord2(p2.r, p2.g), bvhCoord2(p2.b, p2.a), bvhCoord2(p3.r, p3.g));
+        vec3 inv = 1.0 / bvhSafeDir(rd);
+        vec3 t0 = (bmin - ro) * inv;
+        vec3 t1 = (bmax - ro) * inv;
+        vec3 tsm = min(t0, t1);
+        vec3 tbg = max(t0, t1);
+        float tn = max(max(tsm.x, tsm.y), tsm.z);
+        float tf = min(min(tbg.x, tbg.y), tbg.z);
+        if (tf < tn || tf < BVH_EPS) {
+            return false;
+        }
+        return (tn > BVH_EPS ? tn : tf) < tMax;
+    }
+    if (type == 2) {
+        vec4 p1 = bvhTexel(b + 1);
+        vec4 p2 = bvhTexel(b + 2);
+        float cx = g0;
+        float cz = bvhCoord2(p1.r, p1.g);
+        float y0 = bvhCoord2(p1.b, p1.a);
+        float y1 = bvhCoord2(p2.r, p2.g);
+        float radius = bvhCoord2(p2.b, p2.a);
+        vec2 oc = ro.xz - vec2(cx, cz);
+        float a = dot(rd.xz, rd.xz);
+        if (a > 1.0e-10) {
+            float bq = dot(oc, rd.xz);
+            float cq = dot(oc, oc) - radius * radius;
+            float h = bq * bq - a * cq;
+            if (h >= 0.0) {
+                float s = sqrt(h);
+                float t = (-bq - s) / a;
+                float y = ro.y + t * rd.y;
+                if (t < BVH_EPS) {
+                    t = (-bq + s) / a;
+                    y = ro.y + t * rd.y;
+                }
+                if (t > BVH_EPS && t < tMax && y >= y0 && y <= y1) {
+                    return true;
+                }
+            }
+        }
+        if (abs(rd.y) > 1.0e-8) {
+            for (int i = 0; i < 2; ++i) {
+                float yc = (i == 0) ? y0 : y1;
+                float t = (yc - ro.y) / rd.y;
+                if (t > BVH_EPS && t < tMax) {
+                    vec3 q = ro + rd * t;
+                    float dx = q.x - cx;
+                    float dz = q.z - cz;
+                    if (dx * dx + dz * dz <= radius * radius) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+    vec4 p1 = bvhTexel(b + 1);
+    vec4 p2 = bvhTexel(b + 2);
+    vec4 p3 = bvhTexel(b + 3);
+    vec4 p4 = bvhTexel(b + 4);
+    vec3 v0 = vec3(g0, bvhCoord2(p1.r, p1.g), bvhCoord2(p1.b, p1.a));
+    vec3 v1 = vec3(bvhCoord2(p2.r, p2.g), bvhCoord2(p2.b, p2.a), bvhCoord2(p3.r, p3.g));
+    vec3 v2 = vec3(bvhCoord2(p3.b, p3.a), bvhCoord2(p4.r, p4.g), bvhCoord2(p4.b, p4.a));
+    vec3 e1 = v1 - v0;
+    vec3 e2 = v2 - v0;
+    vec3 pv = cross(rd, e2);
+    float det = dot(e1, pv);
+    if (abs(det) < 1.0e-9) {
+        return false;
+    }
+    float inv = 1.0 / det;
+    vec3 tv = ro - v0;
+    float u = dot(tv, pv) * inv;
+    if (u < 0.0 || u > 1.0) {
+        return false;
+    }
+    vec3 qv = cross(tv, e1);
+    float v = dot(rd, qv) * inv;
+    if (v < 0.0 || u + v > 1.0) {
+        return false;
+    }
+    float t = dot(e2, qv) * inv;
+    return t > BVH_EPS && t < tMax;
 }
 
-float bvhMatTransmission(int matId) {
-    vec4 m2 = bvhTexel(BVH_MAT_TEX + matId * 6 + 2);
-    return bvhN2(m2.b, m2.a);
-}
-
-void bvhReadNode(int idx, out vec3 bmin, out vec3 bmax, out int c0, out int raw1, out bool leaf) {
+void bvhDecodeNode(int idx, out vec3 bmin, out vec3 bmax, out int c0, out int raw1) {
     int t = BVH_NODE_TEX + idx * 4;
     vec4 t0 = bvhTexel(t);
     vec4 t1 = bvhTexel(t + 1);
@@ -2027,65 +2184,119 @@ void bvhReadNode(int idx, out vec3 bmin, out vec3 bmax, out int c0, out int raw1
     bmin = vec3(bvhCoord2(t0.r, t0.g), bvhCoord2(t0.b, t0.a), bvhCoord2(t1.r, t1.g));
     bmax = vec3(bvhCoord2(t1.b, t1.a), bvhCoord2(t2.r, t2.g), bvhCoord2(t2.b, t2.a));
     c0 = int(bvhByte(t3.r) + bvhByte(t3.g) * 256.0);
-    int w1 = int(bvhByte(t3.b) + bvhByte(t3.a) * 256.0);
-    leaf = (w1 & 0x8000) != 0;
-    raw1 = leaf ? (w1 & 0x7FFF) : w1;
+    raw1 = int(bvhByte(t3.b) + bvhByte(t3.a) * 256.0);
 }
 
-bool bvhTrace(vec3 ro, vec3 rd, float tMax, int mode, out float tHit, out vec3 nOut, out int matId) {
+bool bvhNodeHit(int idx, vec3 ro, vec3 inv, float tMax, out float tEntry, out int c0, out int raw1) {
+    vec3 bmin;
+    vec3 bmax;
+    bvhDecodeNode(idx, bmin, bmax, c0, raw1);
+    vec3 t0 = (bmin - ro) * inv;
+    vec3 t1 = (bmax - ro) * inv;
+    vec3 tsm = min(t0, t1);
+    vec3 tbg = max(t0, t1);
+    float tn = max(max(tsm.x, tsm.y), max(tsm.z, 0.0));
+    float tf = min(min(tbg.x, tbg.y), min(tbg.z, tMax));
+    tEntry = tn;
+    return tf >= tn;
+}
+
+bool bvhTrace(vec3 ro, vec3 rd, float tMax, int mode, int primCount, out float tHit, out vec3 nOut,
+              out int matId, out int primFlags) {
     float bestT = tMax;
     vec3 bestN = vec3(0.0, 1.0, 0.0);
     int bestMat = -1;
+    int bestFlags = 0;
     if (mode == 2) {
-        int primCount = int(bvhReadF(1) + 0.5);
         for (int i = 0; i < primCount; ++i) {
             float t;
             vec3 n;
             int pm;
-            if (bvhPrimHit(i, ro, rd, t, n, pm) && t < bestT) {
+            int pf;
+            if (bvhPrimHit(i, ro, rd, t, n, pm, pf) && t < bestT) {
                 bestT = t;
                 bestN = n;
                 bestMat = pm;
+                bestFlags = pf;
             }
         }
     } else {
         vec3 inv = 1.0 / bvhSafeDir(rd);
-        int stack[32];
-        int sp = 0;
-        stack[sp++] = 0;
-        while (sp > 0) {
-            int ni = stack[--sp];
-            vec3 bmin;
-            vec3 bmax;
-            int c0;
-            int raw1;
-            bool leaf;
-            bvhReadNode(ni, bmin, bmax, c0, raw1, leaf);
-            vec3 t0 = (bmin - ro) * inv;
-            vec3 t1 = (bmax - ro) * inv;
-            vec3 tsm = min(t0, t1);
-            vec3 tbg = max(t0, t1);
-            float tn = max(max(tsm.x, tsm.y), max(tsm.z, 0.0));
-            float tf = min(min(tbg.x, tbg.y), min(tbg.z, bestT));
-            if (tf < tn) {
-                continue;
-            }
-            if (leaf) {
-                int count = raw1 & 0x7FFF;
-                for (int i = 0; i < count; ++i) {
-                    int idx = c0 + i;
-                    float t;
-                    vec3 n;
-                    int pm;
-                    if (bvhPrimHit(idx, ro, rd, t, n, pm) && t < bestT) {
-                        bestT = t;
-                        bestN = n;
-                        bestMat = pm;
+        int stC0[BVH_NODE_STACK];
+        int stRaw[BVH_NODE_STACK];
+        float stT[BVH_NODE_STACK];
+        float rootT;
+        int rootC0;
+        int rootRaw;
+        if (bvhNodeHit(0, ro, inv, bestT, rootT, rootC0, rootRaw)) {
+            int sp = 0;
+            stC0[sp] = rootC0;
+            stRaw[sp] = rootRaw;
+            stT[sp] = rootT;
+            ++sp;
+            while (sp > 0) {
+                --sp;
+                if (stT[sp] >= bestT) {
+                    continue;
+                }
+                int c0 = stC0[sp];
+                int raw = stRaw[sp];
+                int val = raw & 0x7FFF;
+                if ((raw & 0x8000) != 0) {
+                    for (int i = 0; i < val; ++i) {
+                        int idx = c0 + i;
+                        float t;
+                        vec3 n;
+                        int pm;
+                        int pf;
+                        if (bvhPrimHit(idx, ro, rd, t, n, pm, pf) && t < bestT) {
+                            bestT = t;
+                            bestN = n;
+                            bestMat = pm;
+                            bestFlags = pf;
+                        }
+                    }
+                } else if (sp + 2 <= BVH_NODE_STACK) {
+                    float tL;
+                    float tR;
+                    int c0L;
+                    int rawL;
+                    int c0R;
+                    int rawR;
+                    bool hitL = bvhNodeHit(c0, ro, inv, bestT, tL, c0L, rawL);
+                    bool hitR = bvhNodeHit(val, ro, inv, bestT, tR, c0R, rawR);
+                    if (hitL && hitR) {
+                        if (tL <= tR) {
+                            stC0[sp] = c0R;
+                            stRaw[sp] = rawR;
+                            stT[sp] = tR;
+                            ++sp;
+                            stC0[sp] = c0L;
+                            stRaw[sp] = rawL;
+                            stT[sp] = tL;
+                            ++sp;
+                        } else {
+                            stC0[sp] = c0L;
+                            stRaw[sp] = rawL;
+                            stT[sp] = tL;
+                            ++sp;
+                            stC0[sp] = c0R;
+                            stRaw[sp] = rawR;
+                            stT[sp] = tR;
+                            ++sp;
+                        }
+                    } else if (hitL) {
+                        stC0[sp] = c0L;
+                        stRaw[sp] = rawL;
+                        stT[sp] = tL;
+                        ++sp;
+                    } else if (hitR) {
+                        stC0[sp] = c0R;
+                        stRaw[sp] = rawR;
+                        stT[sp] = tR;
+                        ++sp;
                     }
                 }
-            } else if (sp < 30) {
-                stack[sp++] = raw1;
-                stack[sp++] = c0;
             }
         }
     }
@@ -2095,28 +2306,21 @@ bool bvhTrace(vec3 ro, vec3 rd, float tMax, int mode, out float tHit, out vec3 n
     tHit = bestT;
     nOut = bestN;
     matId = bestMat;
+    primFlags = bestFlags;
     return true;
 }
 
-// Any-hit shadow traversal: emissive/opaque primitives block light, glass is
-// treated as transparent for shadows.
-bool bvhShadow(vec3 ro, vec3 rd, float tMax, int mode) {
+bool bvhShadow(vec3 ro, vec3 rd, float tMax, int mode, int primCount) {
     if (mode == 2) {
-        int primCount = int(bvhReadF(1) + 0.5);
         for (int i = 0; i < primCount; ++i) {
-            float t;
-            vec3 n;
-            int pm;
-            if (bvhPrimHit(i, ro, rd, t, n, pm) && t < tMax) {
-                if (bvhMatTransmission(pm) < 0.5) {
-                    return true;
-                }
+            if (bvhPrimShadowHit(i, ro, rd, tMax)) {
+                return true;
             }
         }
         return false;
     }
     vec3 inv = 1.0 / bvhSafeDir(rd);
-    int stack[32];
+    int stack[BVH_NODE_STACK];
     int sp = 0;
     stack[sp++] = 0;
     while (sp > 0) {
@@ -2125,8 +2329,334 @@ bool bvhShadow(vec3 ro, vec3 rd, float tMax, int mode) {
         vec3 bmax;
         int c0;
         int raw1;
+        bvhDecodeNode(ni, bmin, bmax, c0, raw1);
+        vec3 t0 = (bmin - ro) * inv;
+        vec3 t1 = (bmax - ro) * inv;
+        vec3 tsm = min(t0, t1);
+        vec3 tbg = max(t0, t1);
+        float tn = max(max(tsm.x, tsm.y), max(tsm.z, 0.0));
+        float tf = min(min(tbg.x, tbg.y), min(tbg.z, tMax));
+        if (tf < tn) {
+            continue;
+        }
+        if ((raw1 & 0x8000) != 0) {
+            int count = raw1 & 0x7FFF;
+            for (int i = 0; i < count; ++i) {
+                if (bvhPrimShadowHit(c0 + i, ro, rd, tMax)) {
+                    return true;
+                }
+            }
+        } else if (sp < BVH_NODE_STACK - 1) {
+            stack[sp++] = raw1;
+            stack[sp++] = c0;
+        }
+    }
+    return false;
+}
+
+#if BVH_ACCEL_VARIANT >= 1 && BVH_ACCEL_VARIANT <= 3
+// --- Comparison accelerators: DDA uniform grid / sparse VDB-style grid ---
+
+int bvhAccelPrimAt(int relTexel) {
+    vec4 c = bvhTexel(BVH_ACCEL_TEX + relTexel);
+    return int(bvhByte(c.r));
+}
+
+void bvhAccelHeader(int relTexel, out int start, out int count) {
+    vec4 c = bvhTexel(BVH_ACCEL_TEX + relTexel);
+    start = int(bvhByte(c.r) + bvhByte(c.g) * 256.0);
+    count = int(bvhByte(c.b));
+}
+
+void bvhGridCell(int gridKind, ivec3 cell, out int start, out int count) {
+    if (gridKind == 1) {
+        int idx = (cell.z * BVH_DDA_DIM.y + cell.y) * BVH_DDA_DIM.x + cell.x;
+        bvhAccelHeader(BVH_DDA_CELL_TEX + idx, start, count);
+        return;
+    }
+    ivec3 rootCell = ivec3(cell.x >> 2, cell.y >> 2, cell.z >> 2);
+    int rootIdx = (rootCell.z * BVH_VDB_ROOT_DIM.y + rootCell.y) * BVH_VDB_ROOT_DIM.x + rootCell.x;
+    vec4 root = bvhTexel(BVH_ACCEL_TEX + BVH_VDB_ROOT_TEX + rootIdx);
+    int leafBase = int(bvhByte(root.r) + bvhByte(root.g) * 256.0);
+    if (leafBase == 65535) {
+        start = 0;
+        count = 0;
+        return;
+    }
+    int lx = cell.x & 3;
+    int ly = cell.y & 3;
+    int lz = cell.z & 3;
+    int leafIdx = (lz << 4) | (ly << 2) | lx;
+    bvhAccelHeader(leafBase + leafIdx, start, count);
+}
+
+bool bvhGridTrace(vec3 ro, vec3 rd, float tMax, int gridKind, out float tHit, out vec3 nOut,
+                  out int matId, out int primFlags) {
+    ivec3 dims = (gridKind == 1) ? BVH_DDA_DIM : BVH_VDB_DIM;
+    vec3 cellSize = (BVH_WORLD_MAX - BVH_WORLD_MIN) / vec3(dims);
+    vec3 inv = 1.0 / bvhSafeDir(rd);
+    vec3 t0 = (BVH_WORLD_MIN - ro) * inv;
+    vec3 t1 = (BVH_WORLD_MAX - ro) * inv;
+    vec3 tsm = min(t0, t1);
+    vec3 tbg = max(t0, t1);
+    float tEnter = max(max(max(tsm.x, tsm.y), tsm.z), 0.0);
+    float tExit = min(min(min(tbg.x, tbg.y), tbg.z), tMax);
+    if (tExit < tEnter) {
+        return false;
+    }
+    float tCur = tEnter + 1.0e-4;
+    vec3 p = ro + rd * tCur;
+    ivec3 maxCell = dims - ivec3(1);
+    ivec3 cell = ivec3(clamp(floor((p - BVH_WORLD_MIN) / cellSize), vec3(0.0), vec3(maxCell)));
+    ivec3 stepDir = ivec3(rd.x >= 0.0 ? 1 : -1, rd.y >= 0.0 ? 1 : -1, rd.z >= 0.0 ? 1 : -1);
+    vec3 tAxis = vec3(1.0e30);
+    vec3 tDelta = vec3(1.0e30);
+    if (abs(rd.x) > 1.0e-8) {
+        float nx = BVH_WORLD_MIN.x + float(cell.x + (stepDir.x > 0 ? 1 : 0)) * cellSize.x;
+        tAxis.x = (nx - ro.x) / rd.x;
+        tDelta.x = abs(cellSize.x / rd.x);
+    }
+    if (abs(rd.y) > 1.0e-8) {
+        float ny = BVH_WORLD_MIN.y + float(cell.y + (stepDir.y > 0 ? 1 : 0)) * cellSize.y;
+        tAxis.y = (ny - ro.y) / rd.y;
+        tDelta.y = abs(cellSize.y / rd.y);
+    }
+    if (abs(rd.z) > 1.0e-8) {
+        float nz = BVH_WORLD_MIN.z + float(cell.z + (stepDir.z > 0 ? 1 : 0)) * cellSize.z;
+        tAxis.z = (nz - ro.z) / rd.z;
+        tDelta.z = abs(cellSize.z / rd.z);
+    }
+    float bestT = tMax;
+    vec3 bestN = vec3(0.0, 1.0, 0.0);
+    int bestMat = -1;
+    int bestFlags = 0;
+    int maxSteps = dims.x + dims.y + dims.z + 8;
+    for (int iter = 0; iter < maxSteps; ++iter) {
+        if (tCur > bestT || tCur > tExit) {
+            break;
+        }
+        int start;
+        int count;
+        bvhGridCell(gridKind, cell, start, count);
+        for (int i = 0; i < count; ++i) {
+            int prim = bvhAccelPrimAt(start + i);
+            float t;
+            vec3 n;
+            int pm;
+            int pf;
+            if (bvhPrimHit(prim, ro, rd, t, n, pm, pf) && t > tCur - 0.05 && t < bestT) {
+                bestT = t;
+                bestN = n;
+                bestMat = pm;
+                bestFlags = pf;
+            }
+        }
+        float tNext = min(tAxis.x, min(tAxis.y, tAxis.z));
+        if (tNext > bestT || tNext > tExit) {
+            break;
+        }
+        if (tAxis.x <= tAxis.y && tAxis.x <= tAxis.z) {
+            cell.x += stepDir.x;
+            tAxis.x += tDelta.x;
+            if (cell.x < 0 || cell.x >= dims.x) {
+                break;
+            }
+        } else if (tAxis.y <= tAxis.z) {
+            cell.y += stepDir.y;
+            tAxis.y += tDelta.y;
+            if (cell.y < 0 || cell.y >= dims.y) {
+                break;
+            }
+        } else {
+            cell.z += stepDir.z;
+            tAxis.z += tDelta.z;
+            if (cell.z < 0 || cell.z >= dims.z) {
+                break;
+            }
+        }
+        tCur = tNext;
+    }
+    if (bestMat < 0) {
+        return false;
+    }
+    tHit = bestT;
+    nOut = bestN;
+    matId = bestMat;
+    primFlags = bestFlags;
+    return true;
+}
+
+bool bvhGridShadow(vec3 ro, vec3 rd, float tMax, int gridKind) {
+    ivec3 dims = (gridKind == 1) ? BVH_DDA_DIM : BVH_VDB_DIM;
+    vec3 cellSize = (BVH_WORLD_MAX - BVH_WORLD_MIN) / vec3(dims);
+    vec3 inv = 1.0 / bvhSafeDir(rd);
+    vec3 t0 = (BVH_WORLD_MIN - ro) * inv;
+    vec3 t1 = (BVH_WORLD_MAX - ro) * inv;
+    vec3 tsm = min(t0, t1);
+    vec3 tbg = max(t0, t1);
+    float tEnter = max(max(max(tsm.x, tsm.y), tsm.z), 0.0);
+    float tExit = min(min(min(tbg.x, tbg.y), tbg.z), tMax);
+    if (tExit < tEnter) {
+        return false;
+    }
+    float tCur = tEnter + 1.0e-4;
+    vec3 p = ro + rd * tCur;
+    ivec3 maxCell = dims - ivec3(1);
+    ivec3 cell = ivec3(clamp(floor((p - BVH_WORLD_MIN) / cellSize), vec3(0.0), vec3(maxCell)));
+    ivec3 stepDir = ivec3(rd.x >= 0.0 ? 1 : -1, rd.y >= 0.0 ? 1 : -1, rd.z >= 0.0 ? 1 : -1);
+    vec3 tAxis = vec3(1.0e30);
+    vec3 tDelta = vec3(1.0e30);
+    if (abs(rd.x) > 1.0e-8) {
+        float nx = BVH_WORLD_MIN.x + float(cell.x + (stepDir.x > 0 ? 1 : 0)) * cellSize.x;
+        tAxis.x = (nx - ro.x) / rd.x;
+        tDelta.x = abs(cellSize.x / rd.x);
+    }
+    if (abs(rd.y) > 1.0e-8) {
+        float ny = BVH_WORLD_MIN.y + float(cell.y + (stepDir.y > 0 ? 1 : 0)) * cellSize.y;
+        tAxis.y = (ny - ro.y) / rd.y;
+        tDelta.y = abs(cellSize.y / rd.y);
+    }
+    if (abs(rd.z) > 1.0e-8) {
+        float nz = BVH_WORLD_MIN.z + float(cell.z + (stepDir.z > 0 ? 1 : 0)) * cellSize.z;
+        tAxis.z = (nz - ro.z) / rd.z;
+        tDelta.z = abs(cellSize.z / rd.z);
+    }
+    int maxSteps = dims.x + dims.y + dims.z + 8;
+    for (int iter = 0; iter < maxSteps; ++iter) {
+        if (tCur > tExit) {
+            break;
+        }
+        int start;
+        int count;
+        bvhGridCell(gridKind, cell, start, count);
+        for (int i = 0; i < count; ++i) {
+            int prim = bvhAccelPrimAt(start + i);
+            if (bvhPrimShadowHit(prim, ro, rd, tMax)) {
+                return true;
+            }
+        }
+        float tNext = min(tAxis.x, min(tAxis.y, tAxis.z));
+        if (tNext > tExit) {
+            break;
+        }
+        if (tAxis.x <= tAxis.y && tAxis.x <= tAxis.z) {
+            cell.x += stepDir.x;
+            tAxis.x += tDelta.x;
+            if (cell.x < 0 || cell.x >= dims.x) {
+                break;
+            }
+        } else if (tAxis.y <= tAxis.z) {
+            cell.y += stepDir.y;
+            tAxis.y += tDelta.y;
+            if (cell.y < 0 || cell.y >= dims.y) {
+                break;
+            }
+        } else {
+            cell.z += stepDir.z;
+            tAxis.z += tDelta.z;
+            if (cell.z < 0 || cell.z >= dims.z) {
+                break;
+            }
+        }
+        tCur = tNext;
+    }
+    return false;
+}
+
+#endif
+
+#if BVH_ACCEL_VARIANT == 2
+// --- Comparison accelerator: octree ---
+void bvhOctReadNode(int idx, out vec3 bmin, out vec3 bmax, out int field0, out int maskOrCount,
+                    out bool leaf) {
+    int t = BVH_ACCEL_TEX + BVH_OCT_NODE_TEX + idx * 4;
+    vec4 t0 = bvhTexel(t);
+    vec4 t1 = bvhTexel(t + 1);
+    vec4 t2 = bvhTexel(t + 2);
+    vec4 t3 = bvhTexel(t + 3);
+    bmin = vec3(bvhCoord2(t0.r, t0.g), bvhCoord2(t0.b, t0.a), bvhCoord2(t1.r, t1.g));
+    bmax = vec3(bvhCoord2(t1.b, t1.a), bvhCoord2(t2.r, t2.g), bvhCoord2(t2.b, t2.a));
+    field0 = int(bvhByte(t3.r) + bvhByte(t3.g) * 256.0);
+    maskOrCount = int(bvhByte(t3.b));
+    leaf = bvhByte(t3.a) > 127.0;
+}
+
+bool bvhOctTrace(vec3 ro, vec3 rd, float tMax, out float tHit, out vec3 nOut, out int matId,
+                 out int primFlags) {
+    vec3 inv = 1.0 / bvhSafeDir(rd);
+    int stack[32];
+    int sp = 0;
+    stack[sp++] = 0;
+    float bestT = tMax;
+    vec3 bestN = vec3(0.0, 1.0, 0.0);
+    int bestMat = -1;
+    int bestFlags = 0;
+    while (sp > 0) {
+        int ni = stack[--sp];
+        vec3 bmin;
+        vec3 bmax;
+        int field0;
+        int maskOrCount;
         bool leaf;
-        bvhReadNode(ni, bmin, bmax, c0, raw1, leaf);
+        bvhOctReadNode(ni, bmin, bmax, field0, maskOrCount, leaf);
+        vec3 t0 = (bmin - ro) * inv;
+        vec3 t1 = (bmax - ro) * inv;
+        vec3 tsm = min(t0, t1);
+        vec3 tbg = max(t0, t1);
+        float tn = max(max(tsm.x, tsm.y), max(tsm.z, 0.0));
+        float tf = min(min(tbg.x, tbg.y), min(tbg.z, bestT));
+        if (tf < tn) {
+            continue;
+        }
+        if (leaf) {
+            for (int i = 0; i < maskOrCount; ++i) {
+                int prim = bvhAccelPrimAt(field0 + i);
+                float t;
+                vec3 n;
+                int pm;
+                int pf;
+                if (bvhPrimHit(prim, ro, rd, t, n, pm, pf) && t < bestT) {
+                    bestT = t;
+                    bestN = n;
+                    bestMat = pm;
+                    bestFlags = pf;
+                }
+            }
+        } else {
+            int child = field0;
+            for (int b = 0; b < 8; ++b) {
+                if ((maskOrCount & (1 << b)) != 0) {
+                    if (sp < 32) {
+                        stack[sp++] = child;
+                    }
+                    ++child;
+                }
+            }
+        }
+    }
+    if (bestMat < 0) {
+        return false;
+    }
+    tHit = bestT;
+    nOut = bestN;
+    matId = bestMat;
+    primFlags = bestFlags;
+    return true;
+}
+
+bool bvhOctShadow(vec3 ro, vec3 rd, float tMax) {
+    vec3 inv = 1.0 / bvhSafeDir(rd);
+    int stack[32];
+    int sp = 0;
+    stack[sp++] = 0;
+    while (sp > 0) {
+        int ni = stack[--sp];
+        vec3 bmin;
+        vec3 bmax;
+        int field0;
+        int maskOrCount;
+        bool leaf;
+        bvhOctReadNode(ni, bmin, bmax, field0, maskOrCount, leaf);
         vec3 t0 = (bmin - ro) * inv;
         vec3 t1 = (bmax - ro) * inv;
         vec3 tsm = min(t0, t1);
@@ -2137,29 +2667,274 @@ bool bvhShadow(vec3 ro, vec3 rd, float tMax, int mode) {
             continue;
         }
         if (leaf) {
-            int count = raw1 & 0x7FFF;
-            for (int i = 0; i < count; ++i) {
-                int idx = c0 + i;
-                float t;
-                vec3 n;
-                int pm;
-                if (bvhPrimHit(idx, ro, rd, t, n, pm) && t < tMax) {
-                    if (bvhMatTransmission(pm) < 0.5) {
-                        return true;
-                    }
+            for (int i = 0; i < maskOrCount; ++i) {
+                int prim = bvhAccelPrimAt(field0 + i);
+                if (bvhPrimShadowHit(prim, ro, rd, tMax)) {
+                    return true;
                 }
             }
-        } else if (sp < 30) {
-            stack[sp++] = raw1;
-            stack[sp++] = c0;
+        } else {
+            int child = field0;
+            for (int b = 0; b < 8; ++b) {
+                if ((maskOrCount & (1 << b)) != 0) {
+                    if (sp < 32) {
+                        stack[sp++] = child;
+                    }
+                    ++child;
+                }
+            }
         }
     }
     return false;
 }
 
+#endif
+
+#if BVH_ACCEL_VARIANT == 4
+// --- Comparison accelerator: sphere tracing over an opaque signed SDF volume + exact glass list ---
+float bvhSdfSampleSigned(vec3 p) {
+    vec3 g = (p - BVH_WORLD_MIN) / (BVH_WORLD_MAX - BVH_WORLD_MIN) * vec3(BVH_SDF_DIM);
+    float fx = clamp(g.x - 0.5, 0.0, float(BVH_SDF_DIM.x - 1));
+    float fy = clamp(g.y - 0.5, 0.0, float(BVH_SDF_DIM.y - 1));
+    float fz = clamp(g.z - 0.5, 0.0, float(BVH_SDF_DIM.z - 1));
+    int z0 = int(floor(fz));
+    int z1 = min(z0 + 1, BVH_SDF_DIM.z - 1);
+    float wz = clamp(fz - float(z0), 0.0, 1.0);
+    int col0 = z0 & 7;
+    int row0 = z0 >> 3;
+    int col1 = z1 & 7;
+    int row1 = z1 >> 3;
+    vec2 uv0 = vec2((float(col0 * BVH_SDF_DIM.x) + fx + 0.5) / 256.0,
+                    (17.0 + float(row0 * BVH_SDF_DIM.y) + fy + 0.5) / 256.0);
+    vec2 uv1 = vec2((float(col1 * BVH_SDF_DIM.x) + fx + 0.5) / 256.0,
+                    (17.0 + float(row1 * BVH_SDF_DIM.y) + fy + 0.5) / 256.0);
+    float s0 = textureLod(uTexture, uv0, 0.0).r;
+    float s1 = textureLod(uTexture, uv1, 0.0).r;
+    float q = mix(s0, s1, wz);
+    return (q * 2.0 - 1.0) * BVH_SDF_MAX_DIST;
+}
+
+int bvhSdfVoxelId(ivec3 c) {
+    c = clamp(c, ivec3(0), BVH_SDF_DIM - ivec3(1));
+    int relTexel = (((c.z >> 3) * BVH_SDF_DIM.y + c.y) * 256) + ((c.z & 7) * BVH_SDF_DIM.x + c.x);
+    vec4 v = bvhTexel(BVH_ACCEL_TEX + 256 + relTexel);
+    return int(bvhByte(v.b));
+}
+
+bool bvhSdfRefineOpaque(vec3 ro, vec3 rd, vec3 p, float nearT, float tMax, out float tHit,
+                        out vec3 nOut, out int matId, out int primFlags) {
+    vec3 g = (p - BVH_WORLD_MIN) / (BVH_WORLD_MAX - BVH_WORLD_MIN) * vec3(BVH_SDF_DIM);
+    ivec3 center = ivec3(floor(g));
+    float best = tMax;
+    vec3 bn = vec3(0.0, 1.0, 0.0);
+    int bm = -1;
+    int bf = 0;
+    int ids[12];
+    int idc = 0;
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                int id = bvhSdfVoxelId(center + ivec3(dx, dy, dz));
+                if (id < 0 || id >= 255) {
+                    continue;
+                }
+                bool dup = false;
+                for (int k = 0; k < idc; ++k) {
+                    if (ids[k] == id) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup) {
+                    continue;
+                }
+                if (idc < 12) {
+                    ids[idc++] = id;
+                }
+                float t;
+                vec3 n;
+                int pm;
+                int pf;
+                if (bvhPrimHit(id, ro, rd, t, n, pm, pf) && t > BVH_EPS && t < best &&
+                    abs(t - nearT) < 0.9) {
+                    best = t;
+                    bn = n;
+                    bm = pm;
+                    bf = pf;
+                }
+            }
+        }
+    }
+    if (bm < 0) {
+        return false;
+    }
+    tHit = best;
+    nOut = bn;
+    matId = bm;
+    primFlags = bf;
+    return true;
+}
+
+bool bvhSdfTraceOpaque(vec3 ro, vec3 rd, float tMax, out float tHit, out vec3 nOut, out int matId,
+                        out int primFlags) {
+    float t = BVH_EPS;
+    for (int i = 0; i < BVH_SDF_MAX_STEPS; ++i) {
+        if (t >= tMax) {
+            return false;
+        }
+        vec3 p = ro + rd * t;
+        float d = bvhSdfSampleSigned(p);
+        if (d < 0.08) {
+            if (bvhSdfRefineOpaque(ro, rd, p, t, tMax, tHit, nOut, matId, primFlags)) {
+                return true;
+            }
+            t += 0.035;
+        } else {
+            t += min(max(d * 0.7, 0.004), 0.5);
+        }
+    }
+    return false;
+}
+
+bool bvhSdfTrace(vec3 ro, vec3 rd, float tMax, out float tHit, out vec3 nOut, out int matId,
+                 out int primFlags) {
+    int count = int(bvhByte(bvhTexel(BVH_ACCEL_TEX).r));
+    float transT = tMax;
+    vec3 transN = vec3(0.0, 1.0, 0.0);
+    int transMat = -1;
+    int transFlags = 0;
+    for (int i = 0; i < count && i < 255; ++i) {
+        int id = int(bvhByte(bvhTexel(BVH_ACCEL_TEX + 1 + i).r));
+        if (id >= 255) {
+            continue;
+        }
+        float t;
+        vec3 n;
+        int pm;
+        int pf;
+        if (bvhPrimHit(id, ro, rd, t, n, pm, pf) && t > BVH_EPS && t < transT) {
+            transT = t;
+            transN = n;
+            transMat = pm;
+            transFlags = pf;
+        }
+    }
+    const bool hasTransparent = transMat >= 0;
+    const float limit = hasTransparent ? transT : tMax;
+    float ot;
+    vec3 on;
+    int om;
+    int of;
+    if (bvhSdfTraceOpaque(ro, rd, limit, ot, on, om, of)) {
+        tHit = ot;
+        nOut = on;
+        matId = om;
+        primFlags = of;
+        return true;
+    }
+    if (hasTransparent) {
+        tHit = transT;
+        nOut = transN;
+        matId = transMat;
+        primFlags = transFlags;
+        return true;
+    }
+    return false;
+}
+
+bool bvhSdfRefineShadow(vec3 ro, vec3 rd, vec3 p, float tMax) {
+    vec3 g = (p - BVH_WORLD_MIN) / (BVH_WORLD_MAX - BVH_WORLD_MIN) * vec3(BVH_SDF_DIM);
+    ivec3 center = ivec3(floor(g));
+    int ids[12];
+    int idc = 0;
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                int id = bvhSdfVoxelId(center + ivec3(dx, dy, dz));
+                if (id < 0 || id >= 255) {
+                    continue;
+                }
+                bool dup = false;
+                for (int k = 0; k < idc; ++k) {
+                    if (ids[k] == id) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup) {
+                    continue;
+                }
+                if (idc < 12) {
+                    ids[idc++] = id;
+                }
+                if (bvhPrimShadowHit(id, ro, rd, tMax)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+bool bvhSdfShadow(vec3 ro, vec3 rd, float tMax) {
+    float t = 0.02;
+    for (int i = 0; i < BVH_SDF_MAX_STEPS; ++i) {
+        if (t >= tMax) {
+            return false;
+        }
+        vec3 p = ro + rd * t;
+        float d = bvhSdfSampleSigned(p);
+        if (d < 0.08) {
+            if (bvhSdfRefineShadow(ro, rd, p, tMax)) {
+                return true;
+            }
+            t += 0.035;
+        } else {
+            t += min(max(d * 0.7, 0.005), 0.5);
+        }
+    }
+    return false;
+}
+
+#endif
+
+bool bvhTraceDispatch(vec3 ro, vec3 rd, float tMax, int mode, int primCount, int accel,
+                      out float tHit, out vec3 nOut, out int matId, out int primFlags) {
+    if (mode == 2) {
+        return bvhTrace(ro, rd, tMax, mode, primCount, tHit, nOut, matId, primFlags);
+    }
+#if BVH_ACCEL_VARIANT == 1
+    return bvhGridTrace(ro, rd, tMax, 1, tHit, nOut, matId, primFlags);
+#elif BVH_ACCEL_VARIANT == 2
+    return bvhOctTrace(ro, rd, tMax, tHit, nOut, matId, primFlags);
+#elif BVH_ACCEL_VARIANT == 3
+    return bvhGridTrace(ro, rd, tMax, 3, tHit, nOut, matId, primFlags);
+#elif BVH_ACCEL_VARIANT == 4
+    return bvhSdfTrace(ro, rd, tMax, tHit, nOut, matId, primFlags);
+#else
+    return bvhTrace(ro, rd, tMax, mode, primCount, tHit, nOut, matId, primFlags);
+#endif
+}
+
+bool bvhShadowDispatch(vec3 ro, vec3 rd, float tMax, int mode, int primCount, int accel) {
+    if (mode == 2) {
+        return bvhShadow(ro, rd, tMax, mode, primCount);
+    }
+#if BVH_ACCEL_VARIANT == 1
+    return bvhGridShadow(ro, rd, tMax, 1);
+#elif BVH_ACCEL_VARIANT == 2
+    return bvhOctShadow(ro, rd, tMax);
+#elif BVH_ACCEL_VARIANT == 3
+    return bvhGridShadow(ro, rd, tMax, 3);
+#elif BVH_ACCEL_VARIANT == 4
+    return bvhSdfShadow(ro, rd, tMax);
+#else
+    return bvhShadow(ro, rd, tMax, mode, primCount);
+#endif
+}
+
 vec3 bvhDirectLighting(vec3 p, vec3 n, vec3 V, vec3 albedo, float rough, float metal, int depth,
-                       vec2 pixSeed, vec2 pixHash, int mode) {
-    int numLights = int(bvhReadF(3) + 0.5);
+                       int numLights, int quality, int mode, int primCount, int accel) {
     vec3 sum = vec3(0.0);
     float nDotV = max(dot(n, V), 0.0);
     vec3 F0 = mix(vec3(0.04), albedo, metal);
@@ -2169,31 +2944,28 @@ vec3 bvhDirectLighting(vec3 p, vec3 n, vec3 V, vec3 albedo, float rough, float m
         int b = BVH_LIGHT_TEX + li * 7;
         vec4 l0 = bvhTexel(b);
         vec4 l1 = bvhTexel(b + 1);
-        vec4 l2 = bvhTexel(b + 2);
-        vec4 l3 = bvhTexel(b + 3);
-        vec4 l4 = bvhTexel(b + 4);
-        vec4 l5 = bvhTexel(b + 5);
-        vec4 l6 = bvhTexel(b + 6);
         float ltype = bvhN2(l0.r, l0.g) > 0.5 ? 1.0 : 0.0;
         vec3 center = vec3(bvhCoord2(l0.b, l0.a), bvhCoord2(l1.r, l1.g), bvhCoord2(l1.b, l1.a));
-        vec3 la = vec3(bvhCoord2(l2.r, l2.g), bvhCoord2(l2.b, l2.a), bvhCoord2(l3.r, l3.g));
-        vec3 lb = vec3(bvhCoord2(l3.b, l3.a), bvhCoord2(l4.r, l4.g), bvhCoord2(l4.b, l4.a));
-        vec3 lc = vec3(bvhN2(l5.r, l5.g), bvhN2(l5.b, l5.a), bvhN2(l6.r, l6.g)) * 16.0;
-        if (li >= 3) {
-            lc *= bvhPulseAt(center);
-        }
+        vec3 toC = center - p;
         if (ltype < 0.5) {
             // Small glowing orb: analytic spherical light (projected area pi r^2).
-            float rad = la.x;
-            vec3 toL = center - p;
-            float d2 = max(dot(toL, toL), 0.04);
-            float dist = sqrt(d2);
-            vec3 L = toL / dist;
+            float d2 = max(dot(toC, toC), 0.04);
+            vec3 L = toC * inversesqrt(d2);
             float cosS = max(dot(n, L), 0.0);
             if (cosS <= 0.0001) {
                 continue;
             }
-            if (depth == 0 && bvhShadow(p + n * BVH_EPS, L, max(dist - rad - 0.01, 0.0), mode)) {
+            vec4 l2 = bvhTexel(b + 2);
+            vec4 l5 = bvhTexel(b + 5);
+            vec4 l6 = bvhTexel(b + 6);
+            float rad = bvhCoord2(l2.r, l2.g);
+            vec3 lc = vec3(bvhN2(l5.r, l5.g), bvhN2(l5.b, l5.a), bvhN2(l6.r, l6.g)) * 16.0;
+            if (li >= 3) {
+                lc *= bvhPulseAt(center);
+            }
+            float dist = sqrt(d2);
+            if (depth == 0 && quality > 1 &&
+                bvhShadowDispatch(p + n * BVH_EPS, L, max(dist - rad - 0.01, 0.0), mode, primCount, accel)) {
                 continue;
             }
             vec3 radiance = lc * (PI * rad * rad) / d2;
@@ -2207,30 +2979,53 @@ vec3 bvhDirectLighting(vec3 p, vec3 n, vec3 V, vec3 albedo, float rough, float m
             sum += (diff + spec) * radiance * cosS;
             continue;
         }
-        // Rectangular area light: fixed 2x2 soft-shadow tap grid for the
-        // diffuse term, representative center direction for the glossy lobe.
-        vec3 ln = normalize(cross(la, lb));
-        float area = 4.0 * length(cross(la, lb));
-        vec3 toC = center - p;
+        // Rectangular area light: quality-dependent tap grid for diffuse
+        // soft shadows, representative center direction for the glossy lobe.
         float dc2 = max(dot(toC, toC), 0.05);
         vec3 Lc = toC * inversesqrt(dc2);
         float cosSc = max(dot(n, Lc), 0.0);
+        if (cosSc <= 0.0001) {
+            continue;
+        }
+        vec4 l2 = bvhTexel(b + 2);
+        vec4 l3 = bvhTexel(b + 3);
+        vec4 l4 = bvhTexel(b + 4);
+        vec4 l5 = bvhTexel(b + 5);
+        vec4 l6 = bvhTexel(b + 6);
+        vec3 la = vec3(bvhCoord2(l2.r, l2.g), bvhCoord2(l2.b, l2.a), bvhCoord2(l3.r, l3.g));
+        vec3 lb = vec3(bvhCoord2(l3.b, l3.a), bvhCoord2(l4.r, l4.g), bvhCoord2(l4.b, l4.a));
+        vec3 lc = vec3(bvhN2(l5.r, l5.g), bvhN2(l5.b, l5.a), bvhN2(l6.r, l6.g)) * 16.0;
+        if (li >= 3) {
+            lc *= bvhPulseAt(center);
+        }
+        vec3 cr = cross(la, lb);
+        float crLen = length(cr);
+        vec3 ln = cr / max(crLen, 1.0e-5);
+        float area = 4.0 * crLen;
         float visFrac = 0.0;
         bool hasDiffuse = max(diff.r, max(diff.g, diff.b)) > 0.002;
+        float cosLc = max(dot(-Lc, ln), 0.0);
         if (depth > 0) {
             // Secondary (reflected/refracted) vertices use unshadowed analytic
             // direct lighting to keep reflection bounces cheap.
-            float cosLc = max(dot(-Lc, ln), 0.0);
-            if (cosSc > 0.0 && cosLc > 0.0) {
+            if (cosLc > 0.0) {
                 sum += diff * lc * area * (cosLc * cosSc / dc2);
                 visFrac = 1.0;
             }
-        } else if (hasDiffuse && cosSc > 0.0) {
-            int samples = 4;
+        } else if (hasDiffuse) {
+            int taps = (quality >= 2) ? 4 : (quality == 1 ? 2 : 1);
+            float invTaps = 1.0 / float(taps);
             float visSum = 0.0;
             vec3 diffAcc = vec3(0.0);
-            for (int s = 0; s < 4; ++s) {
-                vec2 uv = vec2(((s & 1) == 0) ? 0.25 : 0.75, ((s & 2) == 0) ? 0.25 : 0.75);
+            for (int s = 0; s < taps; ++s) {
+                vec2 uv;
+                if (taps == 1) {
+                    uv = vec2(0.5, 0.5);
+                } else if (taps == 2) {
+                    uv = (s == 0) ? vec2(0.25, 0.25) : vec2(0.75, 0.75);
+                } else {
+                    uv = vec2(((s & 1) == 0) ? 0.25 : 0.75, ((s & 2) == 0) ? 0.25 : 0.75);
+                }
                 vec3 q = center + (2.0 * uv.x - 1.0) * la + (2.0 * uv.y - 1.0) * lb;
                 vec3 toL = q - p;
                 float d2 = max(dot(toL, toL), 0.05);
@@ -2241,41 +3036,33 @@ vec3 bvhDirectLighting(vec3 p, vec3 n, vec3 V, vec3 albedo, float rough, float m
                 if (cosL <= 0.0001 || cosS <= 0.0001) {
                     continue;
                 }
-                if (bvhShadow(p + n * BVH_EPS, L, dist - 0.006, mode)) {
+                if (bvhShadowDispatch(p + n * BVH_EPS, L, dist - 0.006, mode, primCount, accel)) {
                     continue;
                 }
                 visSum += 1.0;
                 diffAcc += diff * lc * area * (cosL * cosS / d2);
             }
-            sum += diffAcc * 0.25;
-            visFrac = visSum * 0.25;
-        } else if (cosSc > 0.0) {
-            vec3 LcS = toC * inversesqrt(dc2);
-            visFrac = bvhShadow(p + n * BVH_EPS, LcS, sqrt(dc2) - 0.01, mode) ? 0.0 : 1.0;
+            sum += diffAcc * invTaps;
+            visFrac = visSum * invTaps;
+        } else {
+            visFrac = bvhShadowDispatch(p + n * BVH_EPS, Lc, sqrt(dc2) - 0.01, mode, primCount, accel) ? 0.0 : 1.0;
         }
-        if (visFrac > 0.001) {
-            float cosLc = max(dot(-Lc, ln), 0.0);
-            if (cosSc > 0.0001 && cosLc > 0.0001) {
-                vec3 H = normalize(V + Lc);
-                float nDotH = max(dot(n, H), 0.0);
-                float vDotH = max(dot(V, H), 0.0);
-                float D = distributionGGX(nDotH, roughC);
-                float G = geometrySmith(nDotV, cosSc, roughC);
-                vec3 F = fresnelSchlick(vDotH, F0);
-                vec3 spec = (D * G * F) / max(4.0 * nDotV * cosSc, 1.0e-3);
-                sum += spec * lc * area * (cosLc * cosSc / dc2) * visFrac;
-            }
+        if (visFrac > 0.001 && cosLc > 0.0001) {
+            vec3 H = normalize(V + Lc);
+            float nDotH = max(dot(n, H), 0.0);
+            float vDotH = max(dot(V, H), 0.0);
+            float D = distributionGGX(nDotH, roughC);
+            float G = geometrySmith(nDotV, cosSc, roughC);
+            vec3 F = fresnelSchlick(vDotH, F0);
+            vec3 spec = (D * G * F) / max(4.0 * nDotV * cosSc, 1.0e-3);
+            sum += spec * lc * area * (cosLc * cosSc / dc2) * visFrac;
         }
     }
     return sum;
 }
 
-vec3 bvhTraceScene(vec3 ro, vec3 rd) {
-    int mode = int(pc.specular + 0.5);
-    vec2 pix = gl_FragCoord.xy;
-    vec2 pixSeed = pix * 0.731 + vec2(0.37, 0.91);
-    vec2 pixHash = vec2(bvhHash12(pixSeed + vec2(0.13, 0.71)), bvhHash12(pixSeed + vec2(5.31, 1.97)));
-
+vec3 bvhTraceScene(vec3 ro, vec3 rd, int mode, int numLights, int primCount, int quality,
+                    int accel) {
     vec3 pO[BVH_RAY_STACK];
     vec3 pD[BVH_RAY_STACK];
     vec3 pW[BVH_RAY_STACK];
@@ -2288,7 +3075,7 @@ vec3 bvhTraceScene(vec3 ro, vec3 rd) {
     sp = 1;
 
     vec3 accum = vec3(0.0);
-    for (int iter = 0; iter < 26 && sp > 0; ++iter) {
+    for (int iter = 0; iter < 16 && sp > 0; ++iter) {
         --sp;
         vec3 o = pO[sp];
         vec3 d = pD[sp];
@@ -2301,7 +3088,8 @@ vec3 bvhTraceScene(vec3 ro, vec3 rd) {
         float tHit;
         vec3 nOut;
         int matId;
-        if (!bvhTrace(o, d, 80.0, mode, tHit, nOut, matId)) {
+        int primFlags;
+        if (!bvhTraceDispatch(o, d, 80.0, mode, primCount, accel, tHit, nOut, matId, primFlags)) {
             accum += w * vec3(0.012, 0.015, 0.024);
             continue;
         }
@@ -2309,71 +3097,74 @@ vec3 bvhTraceScene(vec3 ro, vec3 rd) {
         bool entering = dot(d, nOut) < 0.0;
         vec3 n = entering ? nOut : -nOut;
 
-        int mb = BVH_MAT_TEX + matId * 6;
-        vec4 m0 = bvhTexel(mb);
-        vec4 m1 = bvhTexel(mb + 1);
-        vec4 m2 = bvhTexel(mb + 2);
-        vec4 m3 = bvhTexel(mb + 3);
-        vec4 m4 = bvhTexel(mb + 4);
-        vec4 m5 = bvhTexel(mb + 5);
-        vec3 albedo = vec3(bvhN2(m0.r, m0.g), bvhN2(m0.b, m0.a), bvhN2(m1.r, m1.g));
-        float rough = bvhN2(m1.b, m1.a);
-        float metal = bvhN2(m2.r, m2.g);
-        float trans = bvhN2(m2.b, m2.a);
-        vec3 emissive = vec3(bvhN2(m3.r, m3.g), bvhN2(m3.b, m3.a), bvhN2(m4.r, m4.g)) * 16.0;
-        float matIor = 1.0 + bvhN2(m4.b, m4.a);
-        float pattern = bvhN2(m5.r, m5.g) * 4.0;
-        float pulseFlag = bvhN2(m5.b, m5.a);
-
-        if (max(emissive.r, max(emissive.g, emissive.b)) > 0.0005) {
-            if (pulseFlag > 0.5) {
+        if ((primFlags & BVH_PRIM_EMISSIVE) != 0) {
+            int mb = BVH_MAT_TEX + matId * 6;
+            vec4 m3 = bvhTexel(mb + 3);
+            vec4 m4 = bvhTexel(mb + 4);
+            vec4 m5 = bvhTexel(mb + 5);
+            vec3 emissive = vec3(bvhN2(m3.r, m3.g), bvhN2(m3.b, m3.a), bvhN2(m4.r, m4.g)) * 16.0;
+            if (bvhN2(m5.b, m5.a) > 0.5) {
                 emissive *= bvhPulseAt(p);
             }
             accum += w * emissive;
             continue;
         }
 
-        if (trans > 0.5 && mode != 1) {
-            if (depth < BVH_MAX_DEPTH) {
-                float cosI = clamp(-dot(d, n), 0.0, 1.0);
-                float n1 = entering ? 1.0 : matIor;
-                float n2 = entering ? matIor : 1.0;
-                float eta = n1 / n2;
-                float sinT2 = eta * eta * max(1.0 - cosI * cosI, 0.0);
-                bool tir = sinT2 >= 1.0;
-                float F = 1.0;
-                if (!tir) {
-                    float cosT = sqrt(max(1.0 - sinT2, 0.0));
-                    float rs = (n1 * cosI - n2 * cosT) / max(n1 * cosI + n2 * cosT, 1.0e-5);
-                    float rp = (n2 * cosI - n1 * cosT) / max(n2 * cosI + n1 * cosT, 1.0e-5);
-                    F = clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0);
-                }
-                if (!tir && sp < BVH_RAY_STACK - 1) {
-                    vec3 T = refract(d, n, eta);
-                    if (dot(T, T) > 1.0e-6) {
-                        vec3 tint = entering ? albedo : vec3(1.0);
-                        pO[sp] = p - n * BVH_EPS;
-                        pD[sp] = normalize(T);
-                        pW[sp] = w * (1.0 - F) * tint;
-                        pDepth[sp] = depth + 1;
-                        ++sp;
-                    }
-                }
-                if ((depth == 0 || tir) && F > 0.015 && sp < BVH_RAY_STACK) {
-                    pO[sp] = p + n * BVH_EPS;
-                    pD[sp] = normalize(reflect(d, n));
-                    pW[sp] = w * F;
+        bool isGlass = (primFlags & BVH_PRIM_TRANSPARENT) != 0;
+        if (isGlass && mode != 1) {
+            if (depth >= BVH_MAX_DEPTH) {
+                continue;
+            }
+            int mb = BVH_MAT_TEX + matId * 6;
+            vec4 m0 = bvhTexel(mb);
+            vec4 m1 = bvhTexel(mb + 1);
+            vec4 m2 = bvhTexel(mb + 2);
+            vec4 m4 = bvhTexel(mb + 4);
+            vec3 albedo = vec3(bvhN2(m0.r, m0.g), bvhN2(m0.b, m0.a), bvhN2(m1.r, m1.g));
+            float matIor = 1.0 + bvhN2(m4.b, m4.a);
+            float cosI = clamp(-dot(d, n), 0.0, 1.0);
+            float n1 = entering ? 1.0 : matIor;
+            float n2 = entering ? matIor : 1.0;
+            float eta = n1 / n2;
+            float sinT2 = eta * eta * max(1.0 - cosI * cosI, 0.0);
+            bool tir = sinT2 >= 1.0;
+            float F = 1.0;
+            if (!tir) {
+                float cosT = sqrt(max(1.0 - sinT2, 0.0));
+                float rs = (n1 * cosI - n2 * cosT) / max(n1 * cosI + n2 * cosT, 1.0e-5);
+                float rp = (n2 * cosI - n1 * cosT) / max(n2 * cosI + n1 * cosT, 1.0e-5);
+                F = clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0);
+            }
+            if (!tir && sp < BVH_RAY_STACK - 1) {
+                vec3 T = refract(d, n, eta);
+                if (dot(T, T) > 1.0e-6) {
+                    vec3 tint = entering ? albedo : vec3(1.0);
+                    pO[sp] = p - n * BVH_EPS;
+                    pD[sp] = normalize(T);
+                    pW[sp] = w * (1.0 - F) * tint;
                     pDepth[sp] = depth + 1;
                     ++sp;
                 }
             }
+            if ((depth == 0 || tir) && F > 0.015 && sp < BVH_RAY_STACK) {
+                pO[sp] = p + n * BVH_EPS;
+                pD[sp] = normalize(reflect(d, n));
+                pW[sp] = w * F;
+                pDepth[sp] = depth + 1;
+                ++sp;
+            }
             continue;
         }
-        if (trans > 0.5 && mode == 1) {
-            // Direct-only mode renders glass as glossy tinted plastic.
-            trans = 0.0;
-            rough = 0.16;
-        }
+
+        int mb = BVH_MAT_TEX + matId * 6;
+        vec4 m0 = bvhTexel(mb);
+        vec4 m1 = bvhTexel(mb + 1);
+        vec4 m2 = bvhTexel(mb + 2);
+        vec4 m5 = bvhTexel(mb + 5);
+        vec3 albedo = vec3(bvhN2(m0.r, m0.g), bvhN2(m0.b, m0.a), bvhN2(m1.r, m1.g));
+        float rough = isGlass ? 0.16 : bvhN2(m1.b, m1.a);
+        float metal = bvhN2(m2.r, m2.g);
+        float pattern = bvhN2(m5.r, m5.g) * 4.0;
 
         // Wall panel seams / checkerboard floor / ceiling tile grid.
         if (pattern > 1.5 && pattern < 2.5) {
@@ -2405,7 +3196,8 @@ vec3 bvhTraceScene(vec3 ro, vec3 rd) {
         }
 
         vec3 V = -d;
-        vec3 direct = bvhDirectLighting(p, n, V, albedo, rough, metal, depth, pixSeed, pixHash, mode);
+        vec3 direct = bvhDirectLighting(p, n, V, albedo, rough, metal, depth, numLights, quality,
+                                        mode, primCount, accel);
         vec3 amb = mix(scene.pbrGroundAmbient.rgb, scene.pbrSkyAmbient.rgb, 0.5 + 0.5 * n.y);
         vec3 ambientCol = albedo * (1.0 - metal) * amb;
         accum += w * (direct + ambientCol);
@@ -2435,6 +3227,11 @@ vec3 bvhTraceScene(vec3 ro, vec3 rd) {
 }
 
 vec3 bvhShadeScene(vec3 ro, vec3 rd, vec3 rayDx, vec3 rayDy) {
+    int mode = int(pc.specular + 0.5);
+    int quality = int(clamp(pc.roughness + 0.5, 0.0, 2.0));
+    int accel = int(clamp(pc.metallic + 0.5, 0.0, 4.0));
+    int numLights = int(bvhReadF(3) + 0.5);
+    int primCount = int(bvhReadF(1) + 0.5);
     int ns = int(clamp(pc.baseColor.a + 0.5, 1.0, 4.0));
     vec3 acc = vec3(0.0);
     for (int s = 0; s < ns; ++s) {
@@ -2453,7 +3250,7 @@ vec3 bvhShadeScene(vec3 ro, vec3 rd, vec3 rayDx, vec3 rayDy) {
             }
         }
         vec3 r = normalize(rd + rayDx * o.x + rayDy * o.y);
-        acc += bvhTraceScene(ro, r);
+        acc += bvhTraceScene(ro, r, mode, numLights, primCount, quality, accel);
     }
     return acc / float(ns);
 }

@@ -116,10 +116,16 @@ enum MaterialFlags : uint32_t {
     // camera-facing full-screen quad in scene.frag (bvhShadeScene). The App
     // builds the scene + SAH BVH on the CPU and uploads the packed node /
     // primitive / material / light arrays as a dynamic RGBA8 2D texture:
-    //   textureId (set 1 binding 0) = packed BVH scene data (dynamic 2D, 128x128)
+    //   textureId (set 1 binding 0) = packed BVH scene data (dynamic 2D, 256x256)
     //   specular = render mode: 0 full ray tracing (BVH), 1 direct lighting +
     //              shadows only, 2 full ray tracing with brute-force traversal
     //   baseColor.a = supersampling count (1..4 samples per pixel)
+    //   roughness = shadow quality: 0 performance (1 tap, no orb shadows),
+    //               1 balanced (2 taps, no orb shadows), 2 quality (4 taps + orb shadows)
+    //   metallic = accelerator selector: 0 SAH BVH, 1 DDA uniform grid,
+    //              2 octree, 3 sparse VDB-style grid, 4 SDF sphere tracing.
+    //              Renderer picks the matching compile-time specialized
+    //              scene_accelN.frag pipeline for this draw.
     //   skyParams.x (output.time) = animation time for pulsing emitters
     MATERIAL_PBR_BVH_SCENE = 1u << 13,
 };

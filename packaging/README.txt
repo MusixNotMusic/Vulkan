@@ -6,7 +6,7 @@ Vulkan Solar System / Volumetric Clouds / Whale Girl / DSDF Glass Cup - Windows 
 - 基于 Walt Disney Animation Studios（WDAS）真实体积云数据集的 PBR 体积云（250×170×307 三维密度纹理；Beer-Lambert 消光、双叶 HG 相位、太阳步进阴影、多重散射近似、深蓝天空背景）
 - RDR2 风格程序化体积云 + 运行时双层天气模拟 + 物理天空（SIGGRAPH 2019 / EGSR 2020）：CPU 双层 2D 天气模拟（`WeatherSimulation`，128×128 周期网格 10 Hz：气压梯度风 + 摩擦入流 + 平流/扩散 + 辐合上升 + 凝结/蒸发/降水 + 低压反馈 + 高层水汽抬升/风切变，局部水汽源生成稀疏局部云团与大片晴空间隙），输出动态 RGBA8 天气图（覆盖/云型/湿度/风切变，双纹理 ping-pong + GPU mip 链，scene-set binding 4）；4 种云型预设（局部积云 / 层云-层积云 / 浓积云 / 积雨云，云壳 1.2–5.2 / 0.8–3.0 / 1.1–6.8 / 1.0–9.2 km）+ 高度梯度 + 128³ Perlin-Worley 形状 / 64³ Worley 细节 3D 噪声 + 风切变倾斜/湿度增厚；物理天空按 Hillaire EGSR 2020 实现：Rayleigh/Mie/臭氧介质、256×64 透射率 LUT、32×32 多次散射 LUT（Ψms）、每帧 192×108 Sky-View LUT，太阳圆盘逐像素按透射率合成、云层按高度采样太阳透射率（日落红化）与物理天空/地面环境光；**物理 LUT 空气透视**（地面 = Sky-View 入射散射 + 透射率 × 局部地面；云层按首个云命中深度用透射率 LUT 衰减 + Sky-View 前缀散射/云遮蔽补偿，向下射线回退 8 步介质积分）；解析盒式滤波抗锯齿棋盘地面 + 云影；全分辨率低空 / 高空半分辨率 RGBA16F + 全分辨率地面感知 Catmull-Rom 双三次合成按海拔自动切换；IGN 抖动与距离自适应步进（入云回退 + 粗 LOD 自阴影）；第一人称飞行 + 1–5 海拔预设 + 4 时间/天气预设；中画质约 82–156 FPS（高空半分辨率约 103 FPS）
 - DSDF 狄拉克δ分布玻璃杯（glass_cup）：白色墙壁的小屋内，一张三拼胡桃木板桌（高对比木纹 + 板缝 + 裙板/桌腿）上放着一只盛水玻璃杯 —— 每个空气/玻璃/水界面都是精确 Fresnel 加权的 δ-BRDF 镜面反射 + δ-BTDF Snell 折射，显式栈确定性追踪多界面路径和（最多 5 层界面事件、全反射、Beer-Lambert 玻璃/水体吸收、可选体积散射、R/G/B 三通道色散）；解析 SDF 圆角玻璃杯壳 + 水柱 + 木桌 + 白色房间（白色灰泥上墙、白色护墙板/腰线/踢脚线、黑白棋盘格立体瓷砖地面（倒角斜边/凹缝勾缝/抛光反射）、后墙唯一一扇 2×3 格白框窗户与窗外程序化蓝天白云/山丘/树篱、带窗棂阴影的窗格阳光光斑）；支持完整 DSDF / 仅反射 / 仅折射、3 组光照预设、水位/玻璃 IOR/色散/曝光调节与轨道相机；约 91 FPS
-- BVH 实时光线追踪展厅（bvh_scene）：App 在 CPU 上运行时生成 152 个图元（球/盒/圆柱/三角晶体）+ 31 种材质 + 6 个光源（3 个矩形面光源 + 3 个悬挂脉冲球灯），12 桶 SAH BVH（143 节点 / 72 叶 / 深度 9，约 0.1 ms）紧凑打包为 128×128 RGBA8 动态数据纹理；GPU 显式栈 BVH 遍历 + NEE 软阴影直接光照 + 金属/棋盘抛光地砖反射 + 玻璃 Fresnel 反射/折射/全反射（深度 ≤2）；支持暖光画廊/霓虹夜展/冷白日光三组预设、完整光追/仅直接光/暴力遍历对比、1x–4x 旋转栅格抗锯齿与半透明 HUD 面板；约 22 FPS
+- BVH 实时光线追踪展厅（bvh_scene）：App 在 CPU 上运行时生成 152 个图元（球/盒/圆柱/三角晶体）+ 31 种材质 + 6 个光源（3 个矩形面光源 + 3 个悬挂脉冲球灯），12 桶 SAH BVH（143 节点 / 72 叶 / 深度 9，约 0.1 ms）紧凑打包为 256×256 RGBA8 动态数据纹理（基础区 texel 0..4095 + 加速区 texel 4096..65535）；GPU 显式栈 BVH 遍历 + NEE 软阴影直接光照 + 金属/棋盘抛光地砖反射 + 玻璃 Fresnel 反射/折射/全反射（深度 ≤2）；支持 5 种可切换光线遍历加速结构（`V` 或 `BVH_ACCEL=0..4`：SAH BVH / DDA 均匀网格 / Octree / VDB 稀疏网格 / SDF 球追踪），共享同一场景/材质/光照/采样设置并记录结构构建耗时与统计；支持暖光画廊/霓虹夜展/冷白日光三组预设、完整光追/仅直接光/暴力遍历对比、1x–4x 旋转栅格抗锯齿与半透明 HUD 面板；默认均衡档 AA1 约 38 FPS（DDA 网格约 49 FPS）
 - 鲸鱼女孩（大肥鱼 v2）PBR 渲染演示：151,217 三角形蒙皮模型、63 根骨骼、CPU 线性混合蒙皮 + 动作/待机、可选骨架叠加显示、Cook-Torrance GGX PBR（反照率/法线/粗糙度/金属度贴图）；角色站在 240 m 棋盘平面上，使用普通平行光太阳 + 半球环境光 + 渐变天空，柔和接触阴影（不做体积渲染）
 - 场景模板
 
@@ -142,12 +142,14 @@ BVH 实时光线追踪展厅操作
 W / A / S / D    水平平移观察点（Shift 加速）
 1 / 2 / 3        光照预设：暖光画廊 / 霓虹夜展 / 冷白日光
 T                循环切换光照预设（重新上传灯光/发光材质数据）
-M                渲染模式：完整光追 (BVH) / 仅直接光 + 软阴影 / 暴力遍历对比
-A                循环抗锯齿超采样：1x / 2x / 4x
+M                渲染模式：完整光追（当前加速结构）/ 仅直接光 + 软阴影 / 暴力遍历对比
+V                循环加速结构：SAH BVH / DDA 均匀网格 / Octree / VDB 稀疏网格 / SDF 球追踪
+G                循环抗锯齿超采样：1x / 2x / 4x
+Q                循环阴影质量：性能（1 tap，球灯无阴影）/ 均衡（2 taps，球灯无阴影）/ 画质（4 taps + 球灯阴影）
 Space            暂停 / 继续悬挂球灯呼吸脉冲
 O                自动环绕开 / 关
 [ / ]            降低 / 提高曝光
-R                重置相机、光照预设、渲染模式与 AA
+R                重置相机、光照预设、渲染模式、加速结构、阴影质量与 AA
 F5 / F6          重编译 shader / 重载场景 DLL
 
 场景模板操作
@@ -163,8 +165,8 @@ volumetric_clouds.dll      体积云热重载项目
 rdr2_clouds.dll            RDR2 风格程序化体积云热重载项目
 whale_girl.dll             鲸鱼女孩 PBR 棋盘舞台热重载项目
 glass_cup.dll              DSDF 狄拉克δ分布玻璃杯热重载项目
-bvh_scene.dll              BVH 实时光线追踪展厅热重载项目（运行时 SAH BVH）
-shaders/                   GLSL 源码（cloud.frag 为 WDAS 体积云，rdr2_clouds.frag 为 RDR2 风格云 + 物理大气，sky_view_lut.frag 为动态 Sky-View LUT，atmosphere_common.glsl 为共享大气模型，scene.frag 含 GGX PBR、水体 PBR、DSDF 玻璃杯与 BVH 实时光线追踪）
+bvh_scene.dll              BVH 实时光线追踪展厅热重载项目（运行时 SAH BVH + DDA/Octree/VDB/SDF 对比加速结构）
+shaders/                   GLSL 源码（cloud.frag 为 WDAS 体积云，rdr2_clouds.frag 为 RDR2 风格云 + 物理大气，sky_view_lut.frag 为动态 Sky-View LUT，atmosphere_common.glsl 为共享大气模型，scene.frag 含 GGX PBR、水体 PBR、DSDF 玻璃杯与 BVH 实时光线追踪；scene.frag 同时编译为 scene_accel1..4 加速结构特化变体）
 assets/textures/           行星纹理与版权说明
 assets/disney_cloud/       WDAS 云密度三维纹理（wdas_cloud_eighth_density.r8v）与版权说明
 assets/rdr2_clouds/        程序化云与大气资源：shape_noise.v4d (128³ RGBA)、detail_noise.v4d (64³ RGBA)、atmosphere_lut.h2d (512×64 RGBA16F 透射率/多次散射 LUT)；weather.png / weather_preview.jpg 为静态参考基线（运行时不加载，天气图由 WeatherSimulation 动态生成并上传为 128×128 RGBA8 动态纹理）
@@ -247,8 +249,9 @@ Visual Studio），普通玩家无需使用。请保留所有项目 DLL。
   shaders/scene.frag 与 projects/glass_cup/src/App.cpp 的原创实现，不含第三方
   图像或模型。
 - BVH 实时光线追踪展厅（bvh_scene）：全部场景几何、材质、光源、SAH BVH 构建、
-  BVH 数据纹理打包与 GPU 光线追踪均为 projects/bvh_scene/src/App.cpp 与
-  shaders/scene.frag 的原创运行时实现，不使用任何外部模型或贴图，CC0。
+  DDA / Octree / VDB / SDF 对比加速结构构建与遍历、数据纹理打包与 GPU 光线追踪
+  均为 projects/bvh_scene/src/App.cpp 与 shaders/scene.frag 的原创运行时实现，
+  不使用任何外部模型或贴图，CC0。
 
 排错
 ----

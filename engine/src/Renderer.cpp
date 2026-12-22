@@ -698,6 +698,7 @@ bool Renderer::createPipelines(std::string& error) {
     }
 
     VkPipeline newOpaque = VK_NULL_HANDLE;
+    VkPipeline newBvhAccel[4] = {};
     VkPipeline newTransparent = VK_NULL_HANDLE;
     VkPipeline newAdditive = VK_NULL_HANDLE;
     VkPipeline newOverlay = VK_NULL_HANDLE;
@@ -714,6 +715,9 @@ bool Renderer::createPipelines(std::string& error) {
 
     auto cleanup = [&]() {
         if (newOpaque != VK_NULL_HANDLE) vkDestroyPipeline(context_->device, newOpaque, nullptr);
+        for (VkPipeline p : newBvhAccel) {
+            if (p != VK_NULL_HANDLE) vkDestroyPipeline(context_->device, p, nullptr);
+        }
         if (newTransparent != VK_NULL_HANDLE) vkDestroyPipeline(context_->device, newTransparent, nullptr);
         if (newAdditive != VK_NULL_HANDLE) vkDestroyPipeline(context_->device, newAdditive, nullptr);
         if (newOverlay != VK_NULL_HANDLE) vkDestroyPipeline(context_->device, newOverlay, nullptr);
@@ -733,6 +737,19 @@ bool Renderer::createPipelines(std::string& error) {
     if (newOpaque == VK_NULL_HANDLE) {
         cleanup();
         return false;
+    }
+
+    // Optional specialized BVH comparison traversal pipelines (DDA / Octree /
+    // VDB / SDF). Missing/failed variants simply fall back to opaquePipeline_.
+    for (int variant = 1; variant <= 4; ++variant) {
+        const std::string fragName = "scene_accel" + std::to_string(variant) + ".frag";
+        std::string variantError;
+        newBvhAccel[variant - 1] = buildPipeline("scene.vert", fragName.c_str(), false, false, true, true, false,
+                                                 false, variantError);
+        if (newBvhAccel[variant - 1] == VK_NULL_HANDLE) {
+            logging::warn("%s pipeline unavailable: %s", fragName.c_str(), variantError.c_str());
+            error.clear();
+        }
     }
 
     newTransparent = buildPipeline("scene.vert", "scene.frag", false, false, true, false, true, false, error);
@@ -841,6 +858,9 @@ bool Renderer::createPipelines(std::string& error) {
 
     destroyPipelines();
     opaquePipeline_ = newOpaque;
+    for (int i = 0; i < 4; ++i) {
+        bvhAccelPipelines_[i] = newBvhAccel[i];
+    }
     transparentPipeline_ = newTransparent;
     additivePipeline_ = newAdditive;
     overlayPipeline_ = newOverlay;
@@ -869,6 +889,9 @@ void Renderer::destroyPipelines() {
         }
     };
     destroy(opaquePipeline_);
+    for (VkPipeline& p : bvhAccelPipelines_) {
+        destroy(p);
+    }
     destroy(transparentPipeline_);
     destroy(additivePipeline_);
     destroy(overlayPipeline_);
@@ -1500,6 +1523,13 @@ bool Renderer::uploadScene(const fw::FrameOutput& scene, FrameData& frame, std::
         draw.transparent = isTransparent(mesh.materialFlags);
         draw.additive = isAdditive(mesh.materialFlags);
         draw.overlay = (mesh.materialFlags & fw::MATERIAL_OVERLAY) != 0;
+        draw.bvhAccelVariant = 0;
+        if ((mesh.materialFlags & fw::MATERIAL_PBR_BVH_SCENE) != 0) {
+            const int accel = static_cast<int>(mesh.metallic + 0.5f);
+            if (accel >= 1 && accel <= 4) {
+                draw.bvhAccelVariant = accel;
+            }
+        }
         std::memcpy(draw.pushConstants.model, mesh.model, sizeof(draw.pushConstants.model));
         std::memcpy(draw.pushConstants.baseColor, mesh.baseColor, sizeof(draw.pushConstants.baseColor));
         draw.pushConstants.materialFlags = static_cast<int32_t>(mesh.materialFlags);
@@ -2118,8 +2148,17 @@ bool Renderer::recordCommands(FrameData& frame, uint32_t imageIndex, const std::
         if (pipeline == VK_NULL_HANDLE || draws.empty()) {
             return;
         }
-        vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        VkPipeline currentPipeline = VK_NULL_HANDLE;
         for (const DrawRange& draw : draws) {
+            VkPipeline chosen = pipeline;
+            if (draw.bvhAccelVariant > 0 && draw.bvhAccelVariant <= 4 &&
+                bvhAccelPipelines_[draw.bvhAccelVariant - 1] != VK_NULL_HANDLE) {
+                chosen = bvhAccelPipelines_[draw.bvhAccelVariant - 1];
+            }
+            if (chosen != currentPipeline) {
+                vkCmdBindPipeline(frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, chosen);
+                currentPipeline = chosen;
+            }
             const VkDeviceSize vertexOffset = static_cast<VkDeviceSize>(draw.firstVertex) * sizeof(fw::Vertex);
             const VkDeviceSize indexOffset = static_cast<VkDeviceSize>(draw.firstIndex) * sizeof(uint32_t);
             vkCmdBindVertexBuffers(frame.commandBuffer, 0, 1, &frame.vertexBuffer.handle, &vertexOffset);

@@ -275,13 +275,13 @@ micromamba run -p build/vdb_env python tools\convert_disney_cloud.py  # 需要 O
 │  ├─ stanford_dragon/       # 斯坦福龙 PBR：BRDF 反射 + BTDF 折射/厚度衰减/色散场景 DLL
 │  ├─ water_pool/            # 泳池水体 PBR：BRDF 反射 + BTDF 折射/焦散/吸收 + BSSRDF 体积散射场景 DLL
 │  ├─ glass_cup/             # DSDF 玻璃杯：狄拉克δ反射/折射 + 多界面路径 + 色散/吸收场景 DLL
-│  ├─ bvh_scene/             # BVH 实时光线追踪展厅：运行时 SAH BVH + 多物体/多光源 + 反射/折射/软阴影场景 DLL
+│  ├─ bvh_scene/             # BVH 实时光线追踪展厅：运行时 SAH BVH + 可切换 DDA/Octree/VDB/SDF 对比加速结构 + 多物体/多光源 + 反射/折射/软阴影场景 DLL
 │  └─ whale_girl/            # 鲸鱼女孩 PBR 棋盘舞台 + 动画骨架场景 DLL
 ├─ cmake/
 │  ├─ ProjectHelpers.cmake   # fw_add_scene_project / fw_stage_runtime
 │  └─ ProjectRegistry.h.in   # 生成项目注册头文件
 ├─ shaders/
-│  ├─ scene.vert / scene.frag    # 行星、环、轨道、光照、阴影、ACES；GGX PBR + 法线贴图 + 云密度/云海雾气融合；ABI v7 透射材质 BRDF+BTDF（折射/色散/Beer-Lambert 厚度衰减/棚拍环境与地面追踪）；MATERIAL_PBR_WATER_POOL 水体 PBR+BSSRDF；MATERIAL_PBR_GLASS_DSDF 玻璃杯 DSDF；MATERIAL_PBR_BVH_SCENE BVH 实时光线追踪展厅
+│  ├─ scene.vert / scene.frag    # 行星、环、轨道、光照、阴影、ACES；GGX PBR + 法线贴图 + 云密度/云海雾气融合；ABI v7 透射材质 BRDF+BTDF（折射/色散/Beer-Lambert 厚度衰减/棚拍环境与地面追踪）；MATERIAL_PBR_WATER_POOL 水体 PBR+BSSRDF；MATERIAL_PBR_GLASS_DSDF 玻璃杯 DSDF；MATERIAL_PBR_BVH_SCENE BVH 实时光线追踪展厅（`-DBVH_ACCEL_VARIANT=N` 同时编译 `scene_accel1..4.frag` 特化管线：DDA / Octree / VDB / SDF）
 │  ├─ sky.vert / sky.frag        # 星空/天空纹理 + 太阳辉光 + 可调 skyTint 色调
 │  ├─ cloud.frag                 # WDAS 体积云：3D 纹理采样、Beer-Lambert、HG 相位、太阳步进、深蓝天空背景
 │  ├─ rdr2_clouds.frag           # RDR2 风格程序化体积云 + 物理大气（动态天气图 + 云型高度梯度 + 3D 噪声 + 球壳云层 + 棋盘地面 + 物理 LUT 空气透视 + 透射率/天空视图/多次散射 LUT）
@@ -349,7 +349,7 @@ fw::FrameOutput {
 ```
 
 - 所有矩阵列主序，直接匹配 GLSL。
-- 每个 `MeshDraw`：顶点/索引、`model`、纹理 id、材质 flags、base color、specular/emissive/roughness、metallic（ABI v4，PBR 金属度倍率）、阴影球（center + radius）。
+- 每个 `MeshDraw`：顶点/索引、`model`、纹理 id、材质 flags、base color、specular/emissive/roughness、metallic（ABI v4，PBR 金属度倍率；`MATERIAL_PBR_BVH_SCENE` 下复用为加速结构选择 0..4，Renderer 据此切换 `scene_accel1..4.frag` 编译期特化管线）、阴影球（center + radius）。
 - 顶点布局：`position + normal + color + uv`（44 bytes）。
 - 每帧最多 64 个 mesh、32 个世界标签、12 行 HUD、16 个阴影球。
 - 轨道用程序生成的扁平 ribbon 三角形（512 段），避免线段宽度限制。
@@ -384,7 +384,7 @@ fw::FrameOutput {
 - 文字纹理单独生成 alpha 掩膜（RGB 白色），线性采样 + clamp。
 - ABI v4：TextureCache 的 set 1 描述符集扩展为两个采样绑定（binding 0 基础贴图，binding 1 默认白图）。`EngineApi::attachAuxTexture` 把辅助贴图写入基础贴图的 binding 1，`MATERIAL_PBR` 用同一套管线布局同时采样 base（sRGB 反照率 + 粗糙度 alpha）与 aux（法线 + 金属度 alpha）；同时创建一个 1×1×1 空体积纹理，在未启用云时绑定到 scene-set binding 1，保证描述符类型匹配。
 - scene-set 描述符布局扩展为 5 个绑定：binding 0 Scene UBO、binding 1 3D 体积、binding 2 动态 Sky-View LUT（192×108 RGBA16F，`Renderer` 内部资源，默认白图回退）、binding 3 静态大气 LUT 图集（`CloudSettings::atmosphereLutTextureId`，初值 0 回退白图）、binding 4 动态 2D 天气图（ABI v5 新增；`FrameOutput::weatherTextureId`，每帧由 `bindSceneLuts()` 更新，初值 0 回退白图）；合成描述符集复用该布局并把未用绑定初始化为白图。`sky_view_lut.frag` 仅使用 binding 0 与 binding 3。
-- 动态 2D 纹理（ABI v5）：`TextureCache::createDynamicTexture2D` 创建 `RGBA8_UNORM` 2D 图像（mip 级数 = `floor(log2(max(w,h)))+1`、repeat 采样器、`TRANSFER_DST | TRANSFER_SRC | SAMPLED`）并立即把初始像素排入上传队列；`queueDynamicTextureUpdate` 拷贝像素到 host-visible staging buffer，`recordPendingUploads()` 在当前帧命令缓冲中完成 base mip 上传、`vkCmdBlitImage` mip 链生成与 `SHADER_READ_ONLY` 转换，staging buffer 按 frames-in-flight 延迟销毁。`rdr2_clouds` 用两张 128×128 纹理 ping-pong，避免读写冲突并让 `textureLod` 在远距离正确预过滤天气覆盖/云型；`bvh_scene` 用 128×128 纹理存放打包后的 BVH/图元/材质/灯光数据，并在切换光照预设时整体更新。
+- 动态 2D 纹理（ABI v5）：`TextureCache::createDynamicTexture2D` 创建 `RGBA8_UNORM` 2D 图像（mip 级数 = `floor(log2(max(w,h)))+1`、repeat 采样器、`TRANSFER_DST | TRANSFER_SRC | SAMPLED`）并立即把初始像素排入上传队列；`queueDynamicTextureUpdate` 拷贝像素到 host-visible staging buffer，`recordPendingUploads()` 在当前帧命令缓冲中完成 base mip 上传、`vkCmdBlitImage` mip 链生成与 `SHADER_READ_ONLY` 转换，staging buffer 按 frames-in-flight 延迟销毁。`rdr2_clouds` 用两张 128×128 纹理 ping-pong，避免读写冲突并让 `textureLod` 在远距离正确预过滤天气覆盖/云型；`bvh_scene` 用 256×256 纹理存放打包后的 BVH/图元/材质/灯光数据（基础区 texel 0..4095）与当前选中的对比加速结构数据（texel 4096..65535，240 KiB：DDA/Octree/VDB/SDF 四份 CPU 预构建区域按需合并），在切换光照预设或加速结构时整体/部分重新上传。
 - PBR 法线贴图不依赖顶点切线：`scene.frag` 用 `dFdx/dFdy` 的 cotangent frame 将切线空间法线转到世界空间；环境光由 `pbrSkyAmbient` / `pbrGroundAmbient` 半球插值 + 反射方向环境近似 + 粗糙度衰减得到。
 - 云雾融合（`scene.frag` 的 `cloudFogAt`，仅在 `cloud.enabled != 0` 时生效；`volumetric_clouds` 可用，新的 `whale_girl` 棋盘舞台关闭它）：(1) 若片元位于 WDAS 云体内（同一 3D 密度纹理），向相机方向累积 10 步光学深度并混入与 `cloud.frag` 一致的多重散射云色；(2) 在 `cloudMistHeight` 附近用 4 阶 fbm 生成流动的 billow 云面，9 步积分局部消光。
 - `sky.frag` 的采样颜色与太阳辉光乘以 `skyTint`（`FrameOutput::skyTint`，默认 `1,1,1` 不影响其他场景）；`whale_girl` 的夕照/逆光预设据此把天空调成暖橙/紫灰暮色。
@@ -416,9 +416,9 @@ fw::FrameOutput {
 
 ### Shader 热重载
 
-- 启动时 `ShaderCompiler` 用 `glslc` 编译 `shaders/`（`--target-env=vulkan1.3 -g`），SPIR-V 缓存到 `bin/shader_cache/`。
+- 启动时 `ShaderCompiler` 用 `glslc` 编译 `shaders/`（`--target-env=vulkan1.3 -g`），SPIR-V 缓存到 `bin/shader_cache/`；编译 `scene.frag` 时额外以 `-DBVH_ACCEL_VARIANT=1..4` 生成 `scene_accel1..4.frag` 特化变体（DDA / Octree / VDB / SDF，供 `bvh_scene` 按 `MeshDraw::metallic` 选择管线）。
 - 每 0.4 秒轮询源文件 mtime，只编译变化的文件。
-- 任一场景/天空/体积云/文字 shader 成功编译 → `vkDeviceWaitIdle` → 重建全部 graphics pipeline。
+- 任一场景/天空/体积云/文字 shader 成功编译 → `vkDeviceWaitIdle` → 重建全部 graphics pipeline（含 `scene_accel1..4.frag` 特化管线；缺失/失败时 `bvh_scene` 回退默认 `scene.frag` 管线）。
 - 编译失败不会覆盖上一份可用 SPIR-V，旧管线继续使用；窗口标题显示 `SHADER ERROR`。
 - `F5` 强制全量重编译。
 
@@ -496,7 +496,7 @@ uint32_t pbrTexture = api->attachAuxTexture(api->user, base, aux);  // 返回 ba
 | `MATERIAL_PBR_TRANSMISSIVE` / `MATERIAL_PBR_BTDF_ONLY` / `MATERIAL_PBR_BSSRDF` | 透射型 PBR / 仅透射项 / 次表面散射（`stanford_dragon`，使用 ABI v7 透射字段与厚度贴图） |
 | `MATERIAL_PBR_WATER_POOL` / `MATERIAL_PBR_POOL_TILES` | 泳池水体 BRDF/BTDF/BSSRDF 水面与水下瓷砖（`water_pool`） |
 | `MATERIAL_PBR_GLASS_DSDF` | 程序化 DSDF 玻璃杯室内场景（`glass_cup`）：相机前全屏 quad；`uTexture` = equirect 环境反射贴图，`uAuxTexture` = 胡桃木纹（木桌/护墙板/地板）；`baseColor.rgb/a` = 水体吸收色/水位，`specular` = 0 完整 / 1 仅 δ-BRDF / 2 仅 δ-BTDF，`transmission` = 水体散射，`ior` = 玻璃折射率，`attenuationDistance` = 水体吸收距离，`dispersion` = 色散强度 |
-| `MATERIAL_PBR_BVH_SCENE` | BVH 实时光线追踪展厅（`bvh_scene`）：相机前全屏 quad；`uTexture` = App 运行时构建并上传的 128×128 RGBA8 BVH 数据纹理（节点/图元/材质/灯光压缩打包）；`specular` = 渲染模式（0 完整光追 BVH / 1 仅直接光+软阴影 / 2 暴力遍历对比），`baseColor.a` = 超采样数（1–4） |
+| `MATERIAL_PBR_BVH_SCENE` | BVH 实时光线追踪展厅（`bvh_scene`）：相机前全屏 quad；`uTexture` = App 运行时构建并上传的 256×256 RGBA8 动态数据纹理（基础区 texel 0..4095 为 BVH 节点/图元/材质/灯光；加速区 texel 4096..65535 为当前加速结构数据）；`specular` = 渲染模式（0 完整光追当前加速结构 / 1 仅直接光+软阴影 / 2 逐图元暴力遍历对比），`baseColor.a` = 超采样数（1–4），`roughness` = 阴影质量（0 性能 1 tap 无球灯阴影 / 1 均衡 2 taps 无球灯阴影 / 2 画质 4 taps + 球灯阴影），`metallic` = 加速结构选择（0 SAH BVH / 1 DDA 均匀网格 / 2 Octree / 3 VDB 稀疏网格 / 4 SDF 球追踪），Renderer 据此选择 `scene.frag` 或 `scene_accel1..4.frag` 特化管线 |
 | `MATERIAL_OVERLAY` | 屏幕叠加：关闭深度测试/写入、alpha 混合，最后绘制（骨架叠加、HUD 面板） |
 
 标签/HUD：
@@ -569,7 +569,7 @@ out->cloudMistStrength   = 0.95f;                  // 雾气强度（<= 0 关闭
 - v4 新增：`MeshDraw::metallic`、`MATERIAL_PBR` / `MATERIAL_OVERLAY`、`FrameOutput` 的 PBR 环境光、云雾字段、`skyTint`、`volumeAuxTextureId`、`CloudSettings::variant`、`EngineApi::attachAuxTexture`、物理大气 `CloudSettings::atmosphereLutTextureId`；
 - v5 新增：`FrameOutput::weatherTextureId`（scene-set binding 4 动态 2D 天气图）与 `EngineApi::createDynamicTexture2D` / `updateDynamicTexture2D` 动态纹理上传接口；
 - v6 扩展 `CloudSettings` 时域字段（v2 时域重投影/历史累积）；
-- v7 新增 `MeshDraw` 透射字段 `transmission` / `ior` / `thicknessScale` / `attenuationDistance` / `dispersion` / `transmissionRoughness` 及材质标志 `MATERIAL_PBR_TRANSMISSIVE` / `MATERIAL_PBR_BTDF_ONLY` / `MATERIAL_PBR_BSSRDF` / `MATERIAL_PBR_WATER_POOL` / `MATERIAL_PBR_POOL_TILES` / `MATERIAL_PBR_GLASS_DSDF` / `MATERIAL_PBR_BVH_SCENE`。
+- v7 新增 `MeshDraw` 透射字段 `transmission` / `ior` / `thicknessScale` / `attenuationDistance` / `dispersion` / `transmissionRoughness` 及材质标志 `MATERIAL_PBR_TRANSMISSIVE` / `MATERIAL_PBR_BTDF_ONLY` / `MATERIAL_PBR_BSSRDF` / `MATERIAL_PBR_WATER_POOL` / `MATERIAL_PBR_POOL_TILES` / `MATERIAL_PBR_GLASS_DSDF` / `MATERIAL_PBR_BVH_SCENE`；`MATERIAL_PBR_BVH_SCENE` 复用 `MeshDraw::metallic` 作为加速结构选择（0..4），未新增材质标志位或改变结构体布局。
 
 修改 `AppApi.h` / `engine/` 后所有场景 DLL（以及任何链接 `engine_core` 的独立 exe）需要一起重新编译。矩阵、光照、阴影球、环参数和云参数见 `engine/include/framework/AppApi.h`。
 

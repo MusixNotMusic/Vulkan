@@ -204,7 +204,43 @@ bool ShaderCompiler::compileFile(ShaderFile& shader) {
         logging::warn("Shader '%s' compiler output:\n%s", shader.name.c_str(), trimError(outputText).c_str());
     }
     logging::info("Shader compiled: %s", shader.name.c_str());
+    if (shader.name == "scene.frag") {
+        compileSceneVariants(shader);
+    }
     return true;
+}
+
+bool ShaderCompiler::compileSceneVariants(const ShaderFile& sceneShader) {
+    bool allOk = true;
+    for (int variant = 1; variant <= 4; ++variant) {
+        const std::string name = "scene_accel" + std::to_string(variant) + ".frag";
+        const fs::path output = cacheDirectory_ / (name + ".spv");
+        std::string outputText;
+        const bool succeeded = runGlslc(sceneShader.path, output, outputText, variant);
+        if (!succeeded) {
+            const std::string message = trimError(outputText.empty() ? "glslc failed without output" : outputText);
+            errors_[name] = message;
+            logging::error("Shader variant '%s' failed to compile:\n%s", name.c_str(), message.c_str());
+            allOk = false;
+            continue;
+        }
+        std::vector<uint32_t> compiled;
+        if (!readSpirv(output, compiled)) {
+            errors_[name] = "Could not read the generated SPIR-V file.";
+            logging::error("Shader variant '%s': generated SPIR-V is missing or invalid.", name.c_str());
+            allOk = false;
+            continue;
+        }
+        spirv_[name] = std::move(compiled);
+        errors_.erase(name);
+        if (!outputText.empty()) {
+            logging::warn("Shader variant '%s' compiler output:\n%s", name.c_str(), trimError(outputText).c_str());
+        }
+    }
+    if (allOk) {
+        logging::info("Shader compiled: scene accelerator variants (DDA/Octree/VDB/SDF)");
+    }
+    return allOk;
 }
 
 void ShaderCompiler::setMtime(ShaderFile& shader) {
@@ -215,7 +251,8 @@ void ShaderCompiler::setMtime(ShaderFile& shader) {
     }
 }
 
-bool ShaderCompiler::runGlslc(const fs::path& source, const fs::path& output, std::string& outputText) const {
+bool ShaderCompiler::runGlslc(const fs::path& source, const fs::path& output, std::string& outputText,
+                              int accelVariant) const {
     SECURITY_ATTRIBUTES securityAttributes = {};
     securityAttributes.nLength = sizeof(securityAttributes);
     securityAttributes.bInheritHandle = TRUE;
@@ -236,8 +273,12 @@ bool ShaderCompiler::runGlslc(const fs::path& source, const fs::path& output, st
     startupInfo.hStdError = writePipe;
     startupInfo.hStdInput = nullptr;
 
-    const std::wstring commandLine = quotePath(glslcPath_) + L" " + quotePath(source) + L" -o " + quotePath(output) +
-                                     L" --target-env=vulkan1.3 -g -I " + quotePath(sourceDirectory_);
+    std::wstring commandLine = quotePath(glslcPath_);
+    if (accelVariant > 0) {
+        commandLine += L" -DBVH_ACCEL_VARIANT=" + std::to_wstring(accelVariant);
+    }
+    commandLine += L" " + quotePath(source) + L" -o " + quotePath(output) +
+                   L" --target-env=vulkan1.3 -g -I " + quotePath(sourceDirectory_);
 
     PROCESS_INFORMATION processInfo = {};
     std::wstring mutableCommandLine = commandLine;

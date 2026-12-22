@@ -40,7 +40,9 @@ private:
 
     void refreshFileList();
     bool compileFile(ShaderFile& shader);
-    bool runGlslc(const std::filesystem::path& source, const std::filesystem::path& output, std::string& outputText) const;
+    bool compileSceneVariants(const ShaderFile& sceneShader);
+    bool runGlslc(const std::filesystem::path& source, const std::filesystem::path& output,
+                  std::string& outputText, int accelVariant = -1) const;
     bool readSpirv(const std::filesystem::path& path, std::vector<uint32_t>& out) const;
     void setMtime(ShaderFile& shader);
 
