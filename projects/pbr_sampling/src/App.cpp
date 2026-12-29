@@ -2,8 +2,9 @@
 //
 // The scene, camera, materials, area light, path depth and sample budget are
 // identical across all tiles. The shaders/scene.frag MATERIAL_PBR_SAMPLING_SCENE
-// branch (shaders/sampling_scene.glsl) ray traces a Cornell-style room and
-// splits the viewport into a 4x2 comparison grid:
+// branch (shaders/sampling_scene.glsl) ray traces a Cornell-style room with a
+// Stanford Dragon triangle mesh (clustered decimation + CPU BVH packed into a
+// 512x512 RGBA8 dynamic data texture) and splits the viewport into a 4x2 grid:
 //   1 Uniform Random hemisphere path tracing
 //   2 Stratified / jittered hemisphere path tracing
 //   3 Halton (2,3) low-discrepancy hemisphere path tracing
@@ -33,7 +34,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -82,8 +88,315 @@ constexpr MethodInfo kMethods[8] = {
      "多重重要性采样：NEE + BSDF（平衡启发式）"},
 };
 
+// ---------------------------------------------------------------------------
+// Stanford Dragon mesh -> decimated clustered mesh -> SAH-like median BVH ->
+// packed 512x512 RGBA8 data texture (texelFetch in sampling_scene.glsl).
+//
+// Layout (512x512 RGBA8):
+//   texels 16 .. 16 + 16384*4 - 1 : BVH nodes, 4 texels (16 bytes) each:
+//       u16 bmin.xyz (3x), u16 bmax.xyz (3x), u16 c0, u16 raw1
+//       quantised against kDragonBBoxMin/Max; leaf raw1 = 0x8000 | count
+//   texels 65552 ..               : triangles, 9 texels (36 bytes) each:
+//       18 x u16 = 9 positions (bbox-unorm) + 9 normals (signed unorm)
+// ---------------------------------------------------------------------------
+constexpr int kBvhTexSize = 512;
+constexpr int kBvhNodeBase = 16;
+constexpr int kBvhMaxNodes = 8192;
+constexpr int kBvhTriBase = kBvhNodeBase + kBvhMaxNodes * 4;
+constexpr int kClusterGridX = 44;
+constexpr int kClusterGridY = 32;
+constexpr int kClusterGridZ = 20;
+constexpr float kDragonScale = 0.64f;
+constexpr float kDragonZOffset = -0.10f;
+constexpr float kDragonBBoxMin[3] = {-0.706f, 0.0f, -0.418f};
+constexpr float kDragonBBoxMax[3] = {0.706f, 0.995f, 0.218f};
+
+struct DragonModelHeader {
+    char magic[4];
+    uint32_t version;
+    uint32_t vertexCount;
+    uint32_t indexCount;
+};
+
+struct DragonSourceVertex {
+    float p[3];
+    float n[3];
+    float uv[2];
+};
+
+struct DragonVertex {
+    float p[3];
+    float n[3];
+};
+
+struct DragonTriangle {
+    uint16_t v0, v1, v2;
+    float bmin[3], bmax[3];
+    float cx, cy, cz;
+};
+
+struct DragonBvhNode {
+    float bmin[3], bmax[3];
+    int firstTri;
+    int count;
+    int escape;
+};
+
+bool buildDragonBvhTexture(const std::filesystem::path& modelPath, std::vector<uint8_t>& pixels,
+                           uint32_t& outTriangles, uint32_t& outNodes, std::string& error) {
+    std::ifstream file(modelPath, std::ios::binary);
+    if (!file) {
+        error = "cannot open " + modelPath.string();
+        return false;
+    }
+    DragonModelHeader header = {};
+    file.read(reinterpret_cast<char*>(&header), sizeof(header));
+    if (!file || std::memcmp(header.magic, "DRG1", 4) != 0 || header.version != 1 || header.vertexCount == 0 ||
+        header.indexCount == 0 || (header.indexCount % 3) != 0) {
+        error = "invalid DRG1 dragon model";
+        return false;
+    }
+    std::vector<DragonSourceVertex> src(header.vertexCount);
+    file.read(reinterpret_cast<char*>(src.data()),
+              static_cast<std::streamsize>(src.size() * sizeof(DragonSourceVertex)));
+    std::vector<uint32_t> indices(header.indexCount);
+    file.read(reinterpret_cast<char*>(indices.data()),
+              static_cast<std::streamsize>(indices.size() * sizeof(uint32_t)));
+    if (!file) {
+        error = "truncated dragon model data";
+        return false;
+    }
+
+    float minP[3] = {1.0e30f, 1.0e30f, 1.0e30f};
+    float maxP[3] = {-1.0e30f, -1.0e30f, -1.0e30f};
+    for (const DragonSourceVertex& v : src) {
+        for (int c = 0; c < 3; ++c) {
+            minP[c] = std::min(minP[c], v.p[c]);
+            maxP[c] = std::max(maxP[c], v.p[c]);
+        }
+    }
+    const float span[3] = {std::max(maxP[0] - minP[0], 1.0e-5f), std::max(maxP[1] - minP[1], 1.0e-5f),
+                           std::max(maxP[2] - minP[2], 1.0e-5f)};
+    const int gridCount = kClusterGridX * kClusterGridY * kClusterGridZ;
+    std::vector<int> grid(static_cast<size_t>(gridCount), -1);
+    std::vector<int> remap(src.size(), 0);
+    std::vector<DragonVertex> vertices;
+    std::vector<uint32_t> counts;
+    vertices.reserve(8192);
+    counts.reserve(8192);
+    for (size_t i = 0; i < src.size(); ++i) {
+        const DragonSourceVertex& v = src[i];
+        int ix = std::clamp(static_cast<int>((v.p[0] - minP[0]) / span[0] * kClusterGridX), 0, kClusterGridX - 1);
+        int iy = std::clamp(static_cast<int>((v.p[1] - minP[1]) / span[1] * kClusterGridY), 0, kClusterGridY - 1);
+        int iz = std::clamp(static_cast<int>((v.p[2] - minP[2]) / span[2] * kClusterGridZ), 0, kClusterGridZ - 1);
+        const int slot = ix + iy * kClusterGridX + iz * kClusterGridX * kClusterGridY;
+        int ci = grid[static_cast<size_t>(slot)];
+        if (ci < 0) {
+            ci = static_cast<int>(vertices.size());
+            grid[static_cast<size_t>(slot)] = ci;
+            vertices.push_back({{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}});
+            counts.push_back(0);
+        }
+        remap[i] = ci;
+        DragonVertex& dst = vertices[static_cast<size_t>(ci)];
+        for (int c = 0; c < 3; ++c) {
+            dst.p[c] += v.p[c];
+        }
+        ++counts[static_cast<size_t>(ci)];
+    }
+    for (size_t i = 0; i < vertices.size(); ++i) {
+        const float inv = 1.0f / static_cast<float>(std::max(counts[i], 1u));
+        DragonVertex& v = vertices[i];
+        v.p[0] *= inv * kDragonScale;
+        v.p[1] *= inv * kDragonScale;
+        v.p[2] = v.p[2] * inv * kDragonScale + kDragonZOffset;
+        v.n[0] = v.n[1] = v.n[2] = 0.0f;
+    }
+
+    std::vector<uint64_t> keys;
+    keys.reserve(indices.size() / 3);
+    for (size_t i = 0; i < indices.size(); i += 3) {
+        uint32_t a = static_cast<uint32_t>(remap[indices[i]]);
+        uint32_t b = static_cast<uint32_t>(remap[indices[i + 1]]);
+        uint32_t c = static_cast<uint32_t>(remap[indices[i + 2]]);
+        if (a == b || b == c || a == c) {
+            continue;
+        }
+        if (a > b) std::swap(a, b);
+        if (b > c) std::swap(b, c);
+        if (a > b) std::swap(a, b);
+        keys.push_back(static_cast<uint64_t>(a) | (static_cast<uint64_t>(b) << 16) |
+                       (static_cast<uint64_t>(c) << 32));
+    }
+    std::sort(keys.begin(), keys.end());
+    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+    if (keys.empty() || keys.size() > 60000) {
+        error = "cluster decimation produced no usable triangles";
+        return false;
+    }
+
+    std::vector<DragonTriangle> triangles;
+    triangles.reserve(keys.size());
+    for (uint64_t key : keys) {
+        DragonTriangle tri = {};
+        tri.v0 = static_cast<uint16_t>(key & 0xFFFFu);
+        tri.v1 = static_cast<uint16_t>((key >> 16) & 0xFFFFu);
+        tri.v2 = static_cast<uint16_t>((key >> 32) & 0xFFFFu);
+        const float* p0 = vertices[tri.v0].p;
+        const float* p1 = vertices[tri.v1].p;
+        const float* p2 = vertices[tri.v2].p;
+        const float e1[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+        const float e2[3] = {p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+        const float nx = e1[1] * e2[2] - e1[2] * e2[1];
+        const float ny = e1[2] * e2[0] - e1[0] * e2[2];
+        const float nz = e1[0] * e2[1] - e1[1] * e2[0];
+        for (uint16_t vi : {tri.v0, tri.v1, tri.v2}) {
+            vertices[vi].n[0] += nx;
+            vertices[vi].n[1] += ny;
+            vertices[vi].n[2] += nz;
+        }
+        for (int c = 0; c < 3; ++c) {
+            tri.bmin[c] = std::min({p0[c], p1[c], p2[c]});
+            tri.bmax[c] = std::max({p0[c], p1[c], p2[c]});
+        }
+        tri.cx = (p0[0] + p1[0] + p2[0]) / 3.0f;
+        tri.cy = (p0[1] + p1[1] + p2[1]) / 3.0f;
+        tri.cz = (p0[2] + p1[2] + p2[2]) / 3.0f;
+        triangles.push_back(tri);
+    }
+    for (DragonVertex& v : vertices) {
+        const float len = std::sqrt(v.n[0] * v.n[0] + v.n[1] * v.n[1] + v.n[2] * v.n[2]);
+        if (len > 1.0e-12f) {
+            v.n[0] /= len;
+            v.n[1] /= len;
+            v.n[2] /= len;
+        } else {
+            v.n[0] = 0.0f;
+            v.n[1] = 1.0f;
+            v.n[2] = 0.0f;
+        }
+    }
+
+    std::vector<uint32_t> order(triangles.size());
+    for (size_t i = 0; i < order.size(); ++i) {
+        order[i] = static_cast<uint32_t>(i);
+    }
+    std::vector<DragonBvhNode> nodes;
+    nodes.reserve(16384);
+    bool overflow = false;
+    std::function<int(int, int, int)> build = [&](int first, int count, int depth) -> int {
+        if (nodes.size() >= static_cast<size_t>(kBvhMaxNodes)) {
+            overflow = true;
+            return -1;
+        }
+        const int nodeIndex = static_cast<int>(nodes.size());
+        nodes.push_back({});
+        float bmin[3] = {1.0e30f, 1.0e30f, 1.0e30f};
+        float bmax[3] = {-1.0e30f, -1.0e30f, -1.0e30f};
+        float cmin[3] = {1.0e30f, 1.0e30f, 1.0e30f};
+        float cmax[3] = {-1.0e30f, -1.0e30f, -1.0e30f};
+        for (int i = first; i < first + count; ++i) {
+            const DragonTriangle& t = triangles[order[static_cast<size_t>(i)]];
+            for (int c = 0; c < 3; ++c) {
+                bmin[c] = std::min(bmin[c], t.bmin[c]);
+                bmax[c] = std::max(bmax[c], t.bmax[c]);
+            }
+            cmin[0] = std::min(cmin[0], t.cx); cmax[0] = std::max(cmax[0], t.cx);
+            cmin[1] = std::min(cmin[1], t.cy); cmax[1] = std::max(cmax[1], t.cy);
+            cmin[2] = std::min(cmin[2], t.cz); cmax[2] = std::max(cmax[2], t.cz);
+        }
+        if (count <= 4 || depth >= 24) {
+            nodes[static_cast<size_t>(nodeIndex)] = {bmin[0], bmin[1], bmin[2], bmax[0], bmax[1], bmax[2], first,
+                                                     count, nodeIndex + 1};
+            return nodeIndex;
+        }
+        int axis = 0;
+        if (cmax[1] - cmin[1] > cmax[axis] - cmin[axis]) axis = 1;
+        if (cmax[2] - cmin[2] > cmax[axis] - cmin[axis]) axis = 2;
+        const int mid = first + count / 2;
+        std::nth_element(order.begin() + first, order.begin() + mid, order.begin() + first + count,
+                         [&](uint32_t a, uint32_t b) {
+                             const DragonTriangle& ta = triangles[a];
+                             const DragonTriangle& tb = triangles[b];
+                             const float va = axis == 0 ? ta.cx : (axis == 1 ? ta.cy : ta.cz);
+                             const float vb = axis == 0 ? tb.cx : (axis == 1 ? tb.cy : tb.cz);
+                             return va < vb;
+                         });
+        build(first, mid - first, depth + 1);
+        build(mid, first + count - mid, depth + 1);
+        if (overflow) {
+            return -1;
+        }
+        // DFS preorder layout: left child = nodeIndex + 1, right child follows
+        // the left subtree; escape = first node after this subtree. The shader
+        // traverses without a dynamically indexed stack array (which Intel GPUs
+        // spill to slow local memory).
+        nodes[static_cast<size_t>(nodeIndex)] = {bmin[0], bmin[1], bmin[2], bmax[0], bmax[1], bmax[2], 0, 0,
+                                                 static_cast<int>(nodes.size())};
+        return nodeIndex;
+    };
+    if (build(0, static_cast<int>(triangles.size()), 0) != 0 || overflow || order.empty()) {
+        error = "dragon BVH build failed";
+        return false;
+    }
+
+    pixels.assign(static_cast<size_t>(kBvhTexSize) * kBvhTexSize * 4, 0);
+    auto putU16 = [&](size_t byteOffset, uint16_t value) {
+        pixels[byteOffset] = static_cast<uint8_t>(value & 0xFFu);
+        pixels[byteOffset + 1] = static_cast<uint8_t>((value >> 8) & 0xFFu);
+    };
+    auto quantize = [](float v, float lo, float hi) -> uint16_t {
+        const float t = std::clamp((v - lo) / std::max(hi - lo, 1.0e-6f), 0.0f, 1.0f);
+        return static_cast<uint16_t>(std::lround(t * 65535.0f));
+    };
+    putU16(0, static_cast<uint16_t>(nodes.size()));
+    putU16(2, static_cast<uint16_t>(order.size()));
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        const DragonBvhNode& n = nodes[i];
+        const size_t byteBase = static_cast<size_t>(kBvhNodeBase + static_cast<int>(i) * 4) * 4;
+        for (int c = 0; c < 3; ++c) {
+            putU16(byteBase + static_cast<size_t>(c * 2), quantize(n.bmin[c], kDragonBBoxMin[c], kDragonBBoxMax[c]));
+            putU16(byteBase + static_cast<size_t>(6 + c * 2),
+                   quantize(n.bmax[c], kDragonBBoxMin[c], kDragonBBoxMax[c]));
+        }
+        const int escape = std::clamp(n.escape, 0, kBvhMaxNodes - 1);
+        if (n.count > 0) {
+            const int encoded = 0x8000 | ((n.count - 1) << 13) | escape;
+            putU16(byteBase + 12, static_cast<uint16_t>(n.firstTri));
+            putU16(byteBase + 14, static_cast<uint16_t>(encoded));
+        } else {
+            putU16(byteBase + 12, 0);
+            putU16(byteBase + 14, static_cast<uint16_t>(escape));
+        }
+    }
+    for (size_t i = 0; i < order.size(); ++i) {
+        const DragonTriangle& t = triangles[order[i]];
+        const uint16_t vi[3] = {t.v0, t.v1, t.v2};
+        uint16_t values[18] = {};
+        for (int v = 0; v < 3; ++v) {
+            const DragonVertex& vert = vertices[vi[v]];
+            for (int c = 0; c < 3; ++c) {
+                values[v * 3 + c] = quantize(vert.p[c], kDragonBBoxMin[c], kDragonBBoxMax[c]);
+                const float nEncoded = std::clamp(vert.n[c] * 0.5f + 0.5f, 0.0f, 1.0f);
+                values[9 + v * 3 + c] = static_cast<uint16_t>(std::lround(nEncoded * 65535.0f));
+            }
+        }
+        const size_t byteBase = static_cast<size_t>(kBvhTriBase + static_cast<int>(i) * 9) * 4;
+        for (int j = 0; j < 9; ++j) {
+            putU16(byteBase + static_cast<size_t>(j * 4), values[j * 2]);
+            putU16(byteBase + static_cast<size_t>(j * 4 + 2), values[j * 2 + 1]);
+        }
+    }
+    outTriangles = static_cast<uint32_t>(order.size());
+    outNodes = static_cast<uint32_t>(nodes.size());
+    return true;
+}
+
 struct AppState {
     const fw::EngineApi* api = nullptr;
+    uint32_t dragonTexture = 0;
+    uint32_t dragonTriangleCount = 0;
+    uint32_t dragonNodeCount = 0;
 
     fw::Vertex quadVertices[4] = {};
     uint32_t quadIndices[6] = {0, 1, 2, 0, 2, 3};
@@ -187,6 +500,37 @@ FW_APP_EXPORT bool fwAppInit(const fw::EngineApi* api, void** outState) {
     auto state = std::make_unique<AppState>();
     state->api = api;
 
+    const char* assetDir = api->getAssetDirectory != nullptr ? api->getAssetDirectory(api->user) : nullptr;
+    if (assetDir == nullptr || api->createDynamicTexture2D == nullptr) {
+        if (api->logMessage != nullptr) {
+            api->logMessage(api->user, fw::LogLevel::Error,
+                            "PBR sampling: asset directory or dynamic texture API unavailable.");
+        }
+        return false;
+    }
+    {
+        std::vector<uint8_t> bvhPixels;
+        std::string bvhError;
+        if (!buildDragonBvhTexture(std::filesystem::path(assetDir) / "stanford_dragon" / "dragon.model",
+                                   bvhPixels, state->dragonTriangleCount, state->dragonNodeCount, bvhError)) {
+            if (api->logMessage != nullptr) {
+                const std::string message = "PBR sampling: failed to build stanford dragon BVH: " + bvhError;
+                api->logMessage(api->user, fw::LogLevel::Error, message.c_str());
+            }
+            return false;
+        }
+        state->dragonTexture =
+            api->createDynamicTexture2D(api->user, static_cast<uint32_t>(kBvhTexSize),
+                                        static_cast<uint32_t>(kBvhTexSize), bvhPixels.data());
+        if (state->dragonTexture == 0 || state->dragonTexture == FW_INVALID_TEXTURE) {
+            if (api->logMessage != nullptr) {
+                api->logMessage(api->user, fw::LogLevel::Error,
+                                "PBR sampling: failed to create dragon BVH data texture.");
+            }
+            return false;
+        }
+    }
+
     if (const char* v = std::getenv("SAMPLE_SPP")) {
         state->sppIndex = nearestSppIndex(std::atoi(v));
     }
@@ -209,10 +553,12 @@ FW_APP_EXPORT bool fwAppInit(const fw::EngineApi* api, void** outState) {
         api->setWindowTitle(api->user, "PBR Book Ch.8 Sampling — Same Scene Comparison (Uniform / Stratified / Halton / Sobol / Hammersley / Cosine / NEE / MIS)");
     }
     if (api->logMessage != nullptr) {
-        char message[320];
+        char message[400];
         std::snprintf(message, sizeof(message),
-                      "PBR sampling initialized: %s, SPP %d, seed %u, 8 strategies on one analytic Cornell room.",
-                      state->viewMode == 0 ? "4x2 grid" : "solo view", kSppValues[state->sppIndex], state->seed);
+                      "PBR sampling initialized: %s, SPP %d, seed %u, 8 strategies, Cornell room with Stanford dragon "
+                      "(%u tris, %u BVH nodes).",
+                      state->viewMode == 0 ? "4x2 grid" : "solo view", kSppValues[state->sppIndex], state->seed,
+                      state->dragonTriangleCount, state->dragonNodeCount);
         api->logMessage(api->user, fw::LogLevel::Info, message);
     }
 
@@ -320,7 +666,7 @@ FW_APP_EXPORT void fwAppFrame(void* opaqueState, const fw::FrameInfo* info, fw::
         quad.indices = state->quadIndices;
         quad.indexCount = 6;
         std::memcpy(quad.model, identity.data(), sizeof(quad.model));
-        quad.textureId = 0;
+        quad.textureId = state->dragonTexture;
         quad.materialFlags = fw::MATERIAL_PBR | fw::MATERIAL_PBR_SAMPLING_SCENE;
         quad.baseColor[0] = 1.0f;
         quad.baseColor[1] = 1.0f;
