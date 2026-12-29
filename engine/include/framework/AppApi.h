@@ -128,6 +128,19 @@ enum MaterialFlags : uint32_t {
     //              scene_accelN.frag pipeline for this draw.
     //   skyParams.x (output.time) = animation time for pulsing emitters
     MATERIAL_PBR_BVH_SCENE = 1u << 13,
+    // PBR Book Chapter 8 sampling comparison scene (pbr_sampling): a fixed
+    // analytic Cornell-style room (colored walls, ceiling area light, diffuse
+    // sphere + glossy reflection sphere) ray-traced by a camera-facing
+    // full-screen quad in scene.frag / sampling_scene.glsl. The image is split
+    // into eight tiles (4x2) comparing Monte Carlo / low-discrepancy sampling
+    // strategies on the exact same scene, camera, materials and sample budget:
+    // Uniform Random, Stratified, Halton, Sobol, Hammersley, Cosine Hemisphere,
+    // Area Light NEE, MIS (Balance Heuristic).
+    // Field mapping:
+    //   baseColor.a = samples per pixel (SPP, 1 / 4 / 16 / 64)
+    //   specular    = view mode: 0 = 4x2 comparison grid, 1..8 = solo method
+    //   roughness   = deterministic sample seed (rounded to uint)
+    MATERIAL_PBR_SAMPLING_SCENE = 1u << 14,
 };
 
 // Interleaved vertex, matching the scene pipeline in engine/src/Renderer.cpp.

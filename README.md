@@ -14,6 +14,10 @@
 | --- | --- | --- |
 | [![rdr2 clouds](docs/rdr2_clouds.png)](projects/rdr2_clouds/README.md) | [![glass cup](docs/glass_cup.png)](projects/glass_cup/README.md) | [![bvh scene](docs/bvh_scene.png)](projects/bvh_scene/README.md) |
 
+| PBR 第 8 章采样对比（64 SPP） | 4 SPP 噪声对比 | Sobol 单独查看 | MIS 单独查看 |
+| --- | --- | --- | --- |
+| [![pbr sampling](docs/pbr_sampling.png)](projects/pbr_sampling/README.md) | [![pbr sampling 4 spp](docs/pbr_sampling_4spp.jpg)](projects/pbr_sampling/README.md) | [![pbr sampling Sobol solo](docs/pbr_sampling_solo_sobol.jpg)](projects/pbr_sampling/README.md) | [![pbr sampling MIS solo](docs/pbr_sampling_solo_mis.jpg)](projects/pbr_sampling/README.md) |
+
 ## 项目列表
 
 | 项目 ID | 类型 | 内容简介 | 详细文档 |
@@ -27,6 +31,7 @@
 | `water_pool` | DLL | 石材甲板泳池：BRDF 水面反射 + BTDF 折射/马赛克/焦散 + BSSRDF 体积散射，可穿越水面 | [`projects/water_pool/README.md`](projects/water_pool/README.md) |
 | `glass_cup` | DLL | DSDF 狄拉克δ分布玻璃杯：胡桃木桌、白墙与单扇窗、平行阳光光斑/杯影/焦散、棋盘瓷砖地面 | [`projects/glass_cup/README.md`](projects/glass_cup/README.md) |
 | `bvh_scene` | DLL | BVH 实时光追展厅：运行时 SAH BVH + 可切换 DDA/Octree/VDB/SDF 对比加速结构、152 图元/31 材质/6 光源、NEE 软阴影、反射/折射/全反射 | [`projects/bvh_scene/README.md`](projects/bvh_scene/README.md) |
+| `pbr_sampling` | DLL | PBR Book 第 8 章单场景采样对比：同一 Cornell 房间/相机/预算下 4×2 并排渲染 Uniform / Stratified / Halton / Sobol / Hammersley / Cosine / NEE / MIS 八种策略（含采样类型字段 T0–T7、solo 视图与 1–64 SPP） | [`projects/pbr_sampling/README.md`](projects/pbr_sampling/README.md) |
 | `whale_girl` | DLL | 鲸鱼女孩 PBR 棋盘舞台：151k 三角形蒙皮模型、63 骨骼、228 帧动作、骨架叠加 | [`projects/whale_girl/README.md`](projects/whale_girl/README.md) |
 
 所有场景项目注册在 [`projects/projects.manifest`](projects/projects.manifest)；截图统一位于 [`docs/`](docs/)，各项目 README 内嵌了对应截图。
@@ -36,7 +41,7 @@
 - **混合多项目架构**：`engine_core` 静态库 + 场景 DLL + 独立 exe；`--project <id>` 选择项目，`--list-projects` 查看全部。
 - **Shader 热重载 + C++ 场景 DLL 热重载**：保存代码/着色器不重启窗口；编译失败保留上一份可用管线/DLL。
 - **Vulkan 1.3 自包含渲染器**：dynamic rendering、2 frames in flight、4× MSAA、ACES tone mapping、WIC 2D/3D/H2D1/动态纹理、GDI 中文文字与碰撞避让；无 GLFW/GLM/stb/ImGui 依赖。
-- **现代渲染专题**：GGX PBR 与法线贴图、体积云与物理大气、BRDF/BTDF/BSSRDF、DSDF 多界面玻璃光线追踪、SAH BVH 与 DDA/Octree/VDB/SDF 对比加速结构实时光线追踪。
+- **现代渲染专题**：GGX PBR 与法线贴图、体积云与物理大气、BRDF/BTDF/BSSRDF、DSDF 多界面玻璃光线追踪、SAH BVH 与 DDA/Octree/VDB/SDF 对比加速结构实时光线追踪、PBR Book 第 8 章单场景多采样策略（含 Halton/Sobol/Hammersley 低差异序列）实时对比。
 - **完整工程链**：CMake/Ninja、Debug validation、Release 打包脚本（含运行库、`vulkan-1.dll`、`glslc.exe` 与全部场景资源）。
 - **可复现资源**：程序化生成脚本 + 第三方资产署名与许可证清单。
 
@@ -68,6 +73,7 @@
 .\dev.cmd -Project water_pool
 .\dev.cmd -Project glass_cup
 .\dev.cmd -Project bvh_scene
+.\dev.cmd -Project pbr_sampling
 ```
 
 ```powershell
@@ -136,7 +142,7 @@ VulkanFramework.exe --help                   # 全部参数
 - **WDAS 体积云密度**：**Walt Disney Animation Studios Cloud Data Set** © 2017 Disney Enterprises, Inc. — **CC BY-SA 3.0**；参考照片 Kevin Udy — **CC BY-SA 3.0**（详见 `assets/disney_cloud/ATTRIBUTION.md`）。
 - **鲸鱼女孩（大肥鱼 v2）**：[azwosile/DeepSeek-whale-girl-3D](https://github.com/azwosile/DeepSeek-whale-girl-3D) — 角色模型/贴图/动作 **CC BY-NC-SA 4.0**（仅限非商用，相同方式共享；源仓库代码 MIT）；舞台资源程序化 CC0（详见 `assets/whale_girl/ATTRIBUTION.md`）。
 - **RDR2 云与物理大气**：运行时天气模拟、3D 噪声与大气 LUT 均为原创/程序化生成（**CC0**），无游戏素材；实现思路参考 SIGGRAPH 2019 与 EGSR 2020 论文，与 Rockstar / Take-Two / Epic Games 无关。
-- **斯坦福龙 / 泳池 / 玻璃杯 / BVH 展厅**：模型与资源署名见 `assets/stanford_dragon/ATTRIBUTION.md`、`assets/water_pool/ATTRIBUTION.md`、`assets/glass_cup/ATTRIBUTION.md`；程序化与原创实现采用 **CC0**。
+- **斯坦福龙 / 泳池 / 玻璃杯 / BVH 展厅 / PBR 采样对比**：模型与资源署名见 `assets/stanford_dragon/ATTRIBUTION.md`、`assets/water_pool/ATTRIBUTION.md`、`assets/glass_cup/ATTRIBUTION.md`；程序化与原创实现采用 **CC0**。
 - 其余项目（场景模板、BVH 展厅等）的几何与着色器为仓库原创实现，无第三方模型或贴图。
 
 完整署名、许可证链接与修改说明见 [`docs/framework.md#credits`](docs/framework.md#credits) 与 [`packaging/THIRD_PARTY_NOTICES.txt`](packaging/THIRD_PARTY_NOTICES.txt)。

@@ -13,12 +13,13 @@
 | 泳池水体 PBR `water_pool` | [`projects/water_pool/README.md`](../projects/water_pool/README.md) |
 | DSDF 玻璃杯 `glass_cup` | [`projects/glass_cup/README.md`](../projects/glass_cup/README.md) |
 | BVH 实时光追展厅 `bvh_scene` | [`projects/bvh_scene/README.md`](../projects/bvh_scene/README.md) |
+| PBR 第 8 章采样对比 `pbr_sampling` | [`projects/pbr_sampling/README.md`](../projects/pbr_sampling/README.md) |
 | 鲸鱼女孩 PBR `whale_girl` | [`projects/whale_girl/README.md`](../projects/whale_girl/README.md) |
 
 ## 多项目架构
 
 - 共享 `engine_core` 静态库（窗口、Vulkan、纹理、文字、渲染、热重载）、`shaders/` 与 `assets/`。
-- 场景项目编译为独立 DLL（`solar_system.dll`、`scene_template.dll`、`volumetric_clouds.dll`、`rdr2_clouds.dll`、`rdr2_clouds_v2.dll`、`whale_girl.dll`、`stanford_dragon.dll`、`water_pool.dll`、`glass_cup.dll`、`bvh_scene.dll`），由统一 runner（`VulkanFramework.exe --project <id>`）选择并热重载。
+- 场景项目编译为独立 DLL（`solar_system.dll`、`scene_template.dll`、`volumetric_clouds.dll`、`rdr2_clouds.dll`、`rdr2_clouds_v2.dll`、`whale_girl.dll`、`stanford_dragon.dll`、`water_pool.dll`、`glass_cup.dll`、`bvh_scene.dll`、`pbr_sampling.dll`），由统一 runner（`VulkanFramework.exe --project <id>`）选择并热重载。
 - 引擎同时支持通过 `EngineOptions::builtinApp` / `fw::AppEntryPoints` 将场景代码直接链接进独立 exe（不走 DLL 与热重载）。
 - 新项目只需增加源码、`CMakeLists.txt` 和 `projects/projects.manifest` 条目，不需要改引擎。
 - Debug 默认启用 Khronos validation。
@@ -43,6 +44,7 @@ VulkanFramework.exe --project stanford_dragon
 VulkanFramework.exe --project water_pool
 VulkanFramework.exe --project glass_cup
 VulkanFramework.exe --project bvh_scene
+VulkanFramework.exe --project pbr_sampling
 ```
 
 场景项目注册在 `projects/projects.manifest`：
@@ -58,6 +60,7 @@ stanford_dragon|Stanford Dragon BRDF/BTDF PBR
 water_pool|Water Pool BRDF/BTDF/BSSRDF PBR
 glass_cup|DSDF Glass Cup (Dirac Delta BRDF/BTDF)
 bvh_scene|BVH Ray-Traced Gallery (Lights / Multi-Object)
+pbr_sampling|PBR Sampling (Chapter 8)
 ```
 
 第一项是默认项目。项目 DLL 与 runner 放在同一目录，通过 `--project <id>` 加载；也可以 `--app <path>` 直接指定 DLL。
@@ -276,12 +279,14 @@ micromamba run -p build/vdb_env python tools\convert_disney_cloud.py  # 需要 O
 │  ├─ water_pool/            # 泳池水体 PBR：BRDF 反射 + BTDF 折射/焦散/吸收 + BSSRDF 体积散射场景 DLL
 │  ├─ glass_cup/             # DSDF 玻璃杯：狄拉克δ反射/折射 + 多界面路径 + 色散/吸收场景 DLL
 │  ├─ bvh_scene/             # BVH 实时光线追踪展厅：运行时 SAH BVH + 可切换 DDA/Octree/VDB/SDF 对比加速结构 + 多物体/多光源 + 反射/折射/软阴影场景 DLL
+│  ├─ pbr_sampling/          # PBR Book 第 8 章单场景采样对比：4×2 网格 / 单图查看 Uniform、Stratified、Halton、Sobol、Hammersley、Cosine、NEE、MIS 八种策略
 │  └─ whale_girl/            # 鲸鱼女孩 PBR 棋盘舞台 + 动画骨架场景 DLL
 ├─ cmake/
 │  ├─ ProjectHelpers.cmake   # fw_add_scene_project / fw_stage_runtime
 │  └─ ProjectRegistry.h.in   # 生成项目注册头文件
 ├─ shaders/
-│  ├─ scene.vert / scene.frag    # 行星、环、轨道、光照、阴影、ACES；GGX PBR + 法线贴图 + 云密度/云海雾气融合；ABI v7 透射材质 BRDF+BTDF（折射/色散/Beer-Lambert 厚度衰减/棚拍环境与地面追踪）；MATERIAL_PBR_WATER_POOL 水体 PBR+BSSRDF；MATERIAL_PBR_GLASS_DSDF 玻璃杯 DSDF；MATERIAL_PBR_BVH_SCENE BVH 实时光线追踪展厅（`-DBVH_ACCEL_VARIANT=N` 同时编译 `scene_accel1..4.frag` 特化管线：DDA / Octree / VDB / SDF）
+│  ├─ scene.vert / scene.frag    # 行星、环、轨道、光照、阴影、ACES；GGX PBR + 法线贴图 + 云密度/云海雾气融合；ABI v7 透射材质 BRDF+BTDF（折射/色散/Beer-Lambert 厚度衰减/棚拍环境与地面追踪）；MATERIAL_PBR_WATER_POOL 水体 PBR+BSSRDF；MATERIAL_PBR_GLASS_DSDF 玻璃杯 DSDF；MATERIAL_PBR_BVH_SCENE BVH 实时光线追踪展厅（`-DBVH_ACCEL_VARIANT=N` 同时编译 `scene_accel1..4.frag` 特化管线：DDA / Octree / VDB / SDF）；MATERIAL_PBR_SAMPLING_SCENE 引入 PBR 第 8 章单场景多采样策略对比
+│  ├─ sampling_scene.glsl        # PBR Book Ch.8 单场景采样对比路径追踪器（被 scene.frag include：解析 Cornell 房间/面光源/双球、PCG 哈希、分层、Halton/Sobol/Hammersley、余弦/高光瓣、NEE、MIS）
 │  ├─ sky.vert / sky.frag        # 星空/天空纹理 + 太阳辉光 + 可调 skyTint 色调
 │  ├─ cloud.frag                 # WDAS 体积云：3D 纹理采样、Beer-Lambert、HG 相位、太阳步进、深蓝天空背景
 │  ├─ rdr2_clouds.frag           # RDR2 风格程序化体积云 + 物理大气（动态天气图 + 云型高度梯度 + 3D 噪声 + 球壳云层 + 棋盘地面 + 物理 LUT 空气透视 + 透射率/天空视图/多次散射 LUT）
@@ -349,7 +354,7 @@ fw::FrameOutput {
 ```
 
 - 所有矩阵列主序，直接匹配 GLSL。
-- 每个 `MeshDraw`：顶点/索引、`model`、纹理 id、材质 flags、base color、specular/emissive/roughness、metallic（ABI v4，PBR 金属度倍率；`MATERIAL_PBR_BVH_SCENE` 下复用为加速结构选择 0..4，Renderer 据此切换 `scene_accel1..4.frag` 编译期特化管线）、阴影球（center + radius）。
+- 每个 `MeshDraw`：顶点/索引、`model`、纹理 id、材质 flags、base color、specular/emissive/roughness、metallic（ABI v4，PBR 金属度倍率；`MATERIAL_PBR_BVH_SCENE` 下复用为加速结构选择 0..4，Renderer 据此切换 `scene_accel1..4.frag` 编译期特化管线；`MATERIAL_PBR_SAMPLING_SCENE` 下 `baseColor.a` = SPP，`specular` = 0 总览 / 1..6 单独策略，`roughness` = 采样 seed）、阴影球（center + radius）。
 - 顶点布局：`position + normal + color + uv`（44 bytes）。
 - 每帧最多 64 个 mesh、32 个世界标签、12 行 HUD、16 个阴影球。
 - 轨道用程序生成的扁平 ribbon 三角形（512 段），避免线段宽度限制。
@@ -418,6 +423,7 @@ fw::FrameOutput {
 
 - 启动时 `ShaderCompiler` 用 `glslc` 编译 `shaders/`（`--target-env=vulkan1.3 -g`），SPIR-V 缓存到 `bin/shader_cache/`；编译 `scene.frag` 时额外以 `-DBVH_ACCEL_VARIANT=1..4` 生成 `scene_accel1..4.frag` 特化变体（DDA / Octree / VDB / SDF，供 `bvh_scene` 按 `MeshDraw::metallic` 选择管线）。
 - 每 0.4 秒轮询源文件 mtime，只编译变化的文件。
+- 共享 GLSL include 文件（`*.glsl`，如 `atmosphere_common.glsl`、`sampling_scene.glsl`）也会被轮询；include 变化时重编译所有 shader 阶段，保证只修改 include 文件也能触发热重载。
 - 任一场景/天空/体积云/文字 shader 成功编译 → `vkDeviceWaitIdle` → 重建全部 graphics pipeline（含 `scene_accel1..4.frag` 特化管线；缺失/失败时 `bvh_scene` 回退默认 `scene.frag` 管线）。
 - 编译失败不会覆盖上一份可用 SPIR-V，旧管线继续使用；窗口标题显示 `SHADER ERROR`。
 - `F5` 强制全量重编译。
@@ -497,6 +503,7 @@ uint32_t pbrTexture = api->attachAuxTexture(api->user, base, aux);  // 返回 ba
 | `MATERIAL_PBR_WATER_POOL` / `MATERIAL_PBR_POOL_TILES` | 泳池水体 BRDF/BTDF/BSSRDF 水面与水下瓷砖（`water_pool`） |
 | `MATERIAL_PBR_GLASS_DSDF` | 程序化 DSDF 玻璃杯室内场景（`glass_cup`）：相机前全屏 quad；`uTexture` = equirect 环境反射贴图，`uAuxTexture` = 胡桃木纹（木桌/护墙板/地板）；`baseColor.rgb/a` = 水体吸收色/水位，`specular` = 0 完整 / 1 仅 δ-BRDF / 2 仅 δ-BTDF，`transmission` = 水体散射，`ior` = 玻璃折射率，`attenuationDistance` = 水体吸收距离，`dispersion` = 色散强度 |
 | `MATERIAL_PBR_BVH_SCENE` | BVH 实时光线追踪展厅（`bvh_scene`）：相机前全屏 quad；`uTexture` = App 运行时构建并上传的 256×256 RGBA8 动态数据纹理（基础区 texel 0..4095 为 BVH 节点/图元/材质/灯光；加速区 texel 4096..65535 为当前加速结构数据）；`specular` = 渲染模式（0 完整光追当前加速结构 / 1 仅直接光+软阴影 / 2 逐图元暴力遍历对比），`baseColor.a` = 超采样数（1–4），`roughness` = 阴影质量（0 性能 1 tap 无球灯阴影 / 1 均衡 2 taps 无球灯阴影 / 2 画质 4 taps + 球灯阴影），`metallic` = 加速结构选择（0 SAH BVH / 1 DDA 均匀网格 / 2 Octree / 3 VDB 稀疏网格 / 4 SDF 球追踪），Renderer 据此选择 `scene.frag` 或 `scene_accel1..4.frag` 特化管线 |
+| `MATERIAL_PBR_SAMPLING_SCENE` | PBR Book 第 8 章单场景采样对比（`pbr_sampling`）：相机前全屏 quad（`uTexture` 仅用默认白图，不加载外部资源）；`sampling_scene.glsl` 解析追踪固定 Cornell 房间、面光源、漫反射球与金色光泽球，并把画面分成 4×2 网格（或单图）分别运行 Uniform Random / Stratified / Halton / Sobol / Hammersley / Cosine Hemisphere / Area Light NEE / MIS (Balance) 八种同预算路径追踪；`baseColor.a` = SPP（1/4/16/64），`specular` = 0 总览或 1..8 单独查看，`roughness` = 采样 seed |
 | `MATERIAL_OVERLAY` | 屏幕叠加：关闭深度测试/写入、alpha 混合，最后绘制（骨架叠加、HUD 面板） |
 
 标签/HUD：
@@ -569,7 +576,7 @@ out->cloudMistStrength   = 0.95f;                  // 雾气强度（<= 0 关闭
 - v4 新增：`MeshDraw::metallic`、`MATERIAL_PBR` / `MATERIAL_OVERLAY`、`FrameOutput` 的 PBR 环境光、云雾字段、`skyTint`、`volumeAuxTextureId`、`CloudSettings::variant`、`EngineApi::attachAuxTexture`、物理大气 `CloudSettings::atmosphereLutTextureId`；
 - v5 新增：`FrameOutput::weatherTextureId`（scene-set binding 4 动态 2D 天气图）与 `EngineApi::createDynamicTexture2D` / `updateDynamicTexture2D` 动态纹理上传接口；
 - v6 扩展 `CloudSettings` 时域字段（v2 时域重投影/历史累积）；
-- v7 新增 `MeshDraw` 透射字段 `transmission` / `ior` / `thicknessScale` / `attenuationDistance` / `dispersion` / `transmissionRoughness` 及材质标志 `MATERIAL_PBR_TRANSMISSIVE` / `MATERIAL_PBR_BTDF_ONLY` / `MATERIAL_PBR_BSSRDF` / `MATERIAL_PBR_WATER_POOL` / `MATERIAL_PBR_POOL_TILES` / `MATERIAL_PBR_GLASS_DSDF` / `MATERIAL_PBR_BVH_SCENE`；`MATERIAL_PBR_BVH_SCENE` 复用 `MeshDraw::metallic` 作为加速结构选择（0..4），未新增材质标志位或改变结构体布局。
+- v7 新增 `MeshDraw` 透射字段 `transmission` / `ior` / `thicknessScale` / `attenuationDistance` / `dispersion` / `transmissionRoughness` 及材质标志 `MATERIAL_PBR_TRANSMISSIVE` / `MATERIAL_PBR_BTDF_ONLY` / `MATERIAL_PBR_BSSRDF` / `MATERIAL_PBR_WATER_POOL` / `MATERIAL_PBR_POOL_TILES` / `MATERIAL_PBR_GLASS_DSDF` / `MATERIAL_PBR_BVH_SCENE` / `MATERIAL_PBR_SAMPLING_SCENE`；`MATERIAL_PBR_BVH_SCENE` 复用 `MeshDraw::metallic` 作为加速结构选择（0..4），`MATERIAL_PBR_SAMPLING_SCENE` 复用 `specular`/`roughness`/`baseColor.a`（视图/seed/SPP），未新增结构体字段或改变布局。
 
 修改 `AppApi.h` / `engine/` 后所有场景 DLL（以及任何链接 `engine_core` 的独立 exe）需要一起重新编译。矩阵、光照、阴影球、环参数和云参数见 `engine/include/framework/AppApi.h`。
 
@@ -614,6 +621,7 @@ VulkanFramework.exe [options]
 .\build\debug\bin\VulkanFramework.exe --project whale_girl --frames 60 --vsync off --screenshot whale.tga
 .\build\debug\bin\VulkanFramework.exe --project glass_cup --frames 12 --vsync off
 .\build\debug\bin\VulkanFramework.exe --project bvh_scene --frames 2 --vsync off
+.\build\debug\bin\VulkanFramework.exe --project pbr_sampling --frames 2 --vsync off
 ```
 
 ## 打包发布
@@ -646,6 +654,7 @@ dist/
 │  ├─ water_pool.dll
 │  ├─ glass_cup.dll
 │  ├─ bvh_scene.dll
+│  ├─ pbr_sampling.dll
 │  ├─ shaders/ assets/
 │  ├─ glslc.exe vulkan-1.dll
 │  ├─ MSVCP140.dll VCRUNTIME140*.dll
@@ -664,7 +673,7 @@ dist/
 - VC++ 运行库（不需要安装 VC++ Redistributable）
 - 每个项目的 `start-<id>.cmd`、中文 README、第三方许可证说明
 
-解压后双击 `start.cmd`（默认太阳系）或 `start-scene_template.cmd` / `start-volumetric_clouds.cmd` / `start-rdr2_clouds.cmd` / `start-rdr2_clouds_v2.cmd` / `start-whale_girl.cmd` / `start-stanford_dragon.cmd` / `start-water_pool.cmd` / `start-glass_cup.cmd` / `start-bvh_scene.cmd`；目标机器仍需要支持 Vulkan 1.3 的显卡驱动。
+解压后双击 `start.cmd`（默认太阳系）或 `start-scene_template.cmd` / `start-volumetric_clouds.cmd` / `start-rdr2_clouds.cmd` / `start-rdr2_clouds_v2.cmd` / `start-whale_girl.cmd` / `start-stanford_dragon.cmd` / `start-water_pool.cmd` / `start-glass_cup.cmd` / `start-bvh_scene.cmd` / `start-pbr_sampling.cmd`；目标机器仍需要支持 Vulkan 1.3 的显卡驱动。
 
 > 发布包目录需要可写（会创建 `shader_cache/`、`hot_modules/`）。
 > 不要只拷贝 exe；整个 `VulkanSolarSystem-win64` 文件夹一起分发。
@@ -705,12 +714,13 @@ dist/
   - `VulkanFramework.exe --project water_pool`
   - `VulkanFramework.exe --project glass_cup`
   - `VulkanFramework.exe --project bvh_scene`
+  - `VulkanFramework.exe --project pbr_sampling`
   - `VulkanFramework.exe --project whale_girl`
-- Shader 自动重编译、编译失败回退、修复恢复。
+- Shader 自动重编译（含 `.glsl` include 变化触发重编译）、编译失败回退、修复恢复。
 - 场景项目 DLL 自动构建/热切换；`scene_template` 实测热重载成功（`App module reloaded (#1)`）。
 - 窗口缩放（MSAA resources + swapchain 重建）。
 - 4× MSAA；土星环阴影、行星近景、地球/月球、轨道标签实际截图验证。
-- 体积云、RDR2 云/物理大气、RDR2 云 v2、斯坦福龙、泳池水体、DSDF 玻璃杯、BVH 实时光追展厅与鲸鱼女孩的专项验证细节分别见各项目 README（`projects/<id>/README.md`），均包含 Debug validation 覆盖与 `--screenshot` 实际回读截图。
+- 体积云、RDR2 云/物理大气、RDR2 云 v2、斯坦福龙、泳池水体、DSDF 玻璃杯、BVH 实时光追展厅、PBR 第 8 章单场景采样对比与鲸鱼女孩的专项验证细节分别见各项目 README（`projects/<id>/README.md`），均包含 Debug validation 覆盖与 `--screenshot` 实际回读截图。
 - Git Bash：`./build.sh`、`./dev.sh --project scene_template --frames 60`、`./run.sh --frames 60` 均通过。
 - `dist/VulkanSolarSystem-win64.zip` 解压到独立临时目录后启动通过：
   - `start.cmd`（太阳系）
@@ -719,6 +729,7 @@ dist/
   - `start-rdr2_clouds.cmd` / `start-rdr2_clouds_v2.cmd`（RDR2 云，加载包内 `assets/rdr2_clouds/`）
   - `start-stanford_dragon.cmd` / `start-water_pool.cmd` / `start-glass_cup.cmd`（各自 `assets/<project>/`）
   - `start-bvh_scene.cmd`（场景与 BVH 运行时程序化生成）
+  - `start-pbr_sampling.cmd`（PBR Book 第 8 章单场景多采样策略对比，无外部资源）
   - `start-whale_girl.cmd`（鲸鱼女孩 PBR 棋盘舞台，加载包内 `assets/whale_girl/`）
   - 使用包内 `glslc.exe`、app-local `vulkan-1.dll`，冒烟无错误。
 
@@ -734,5 +745,6 @@ dist/
 - Water Pool assets (`assets/water_pool/deck_base.png`, `deck_aux.png`, `pool_sky.png`): procedurally generated by `tools/generate_water_pool_assets.py` — **CC0**; see `assets/water_pool/ATTRIBUTION.md`.
 - Glass cup DSDF scene assets (`assets/glass_cup/studio_env.png`, `assets/glass_cup/table_wood.png`): procedurally generated by `tools/generate_glass_cup_assets.py` with NumPy and Pillow — **CC0**. The DSDF multi-interface ray tracer, analytic glass cup/water, three-plank walnut table, white plaster walls with white paneled wainscot/trim, black & white beveled checkerboard tile floor, single white-framed window, procedural garden view and ray-traced parallel sunlight patches / capsule shadow / caustics are original implementations in `shaders/scene.frag` and `projects/glass_cup/src/App.cpp`.
 - BVH ray-traced gallery scene (`bvh_scene`): the geometry, materials, lights, SAH BVH builder, BVH data-texture packing, GPU traversal/ray tracer and HUD are original implementations in `projects/bvh_scene/src/App.cpp` and `shaders/scene.frag` — no third-party assets; dedicated to the public domain under **CC0**.
+- PBR Book Chapter 8 sampling comparison (`pbr_sampling`): the analytic Cornell-style room, area light, spheres, RNG/low-discrepancy sequences, hemisphere/cosine/phong-lobe transformations, NEE/MIS integrators, GPU path tracer and HUD are original implementations in `projects/pbr_sampling/src/App.cpp` and `shaders/sampling_scene.glsl` — no external models or textures; dedicated to the public domain under **CC0**. Implementation follows the sampling and importance-sampling techniques described in *Physically Based Rendering: From Theory to Implementation*, Chapter 8 (no book assets or code are included).
 - Vulkan SDK, glslang/glslc.
 - 本项目的窗口、数学、文本栅格化、渲染和热重载代码均为自包含实现，无 GLFW/GLM/stb/ImGui 依赖。

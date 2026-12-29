@@ -102,6 +102,7 @@ bool ShaderCompiler::init(const fs::path& sourceDirectory, const fs::path& cache
 
 bool ShaderCompiler::compileAll() {
     refreshFileList();
+    refreshIncludeList();
     bool allSucceeded = true;
     for (ShaderFile& shader : files_) {
         if (!compileFile(shader)) {
@@ -120,6 +121,22 @@ ShaderCompiler::PollResult ShaderCompiler::pollChanges() {
     refreshFileList();
 
     PollResult result;
+    // Shared GLSL include files (.glsl) are not standalone pipeline stages, but
+    // editing one (e.g. atmosphere_common.glsl / sampling_scene.glsl) affects
+    // every shader that includes it: recompile all shader stages so hot reload
+    // picks up include-only edits as well.
+    if (refreshIncludeList()) {
+        for (ShaderFile& shader : files_) {
+            if (!compileFile(shader)) {
+                continue;
+            }
+            result.compiledAny = true;
+            if (isPipelineShader(shader.name)) {
+                result.compiledRelevant = true;
+            }
+        }
+    }
+
     for (ShaderFile& shader : files_) {
         std::error_code ec;
         const auto mtime = fs::last_write_time(shader.path, ec);
@@ -172,6 +189,33 @@ void ShaderCompiler::refreshFileList() {
     std::sort(refreshed.begin(), refreshed.end(),
               [](const ShaderFile& a, const ShaderFile& b) { return a.name < b.name; });
     files_ = std::move(refreshed);
+}
+
+bool ShaderCompiler::refreshIncludeList() {
+    std::unordered_map<std::string, fs::file_time_type> current;
+    std::error_code ec;
+    for (fs::directory_iterator it(sourceDirectory_, fs::directory_options::skip_permission_denied, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        if (!it->is_regular_file(ec) || it->path().extension() != ".glsl") {
+            continue;
+        }
+        const auto mtime = fs::last_write_time(it->path(), ec);
+        if (!ec) {
+            current[it->path().filename().string()] = mtime;
+        }
+    }
+    bool changed = false;
+    if (!current.empty() && !includeMtimes_.empty()) {
+        for (const auto& entry : current) {
+            const auto previous = includeMtimes_.find(entry.first);
+            if (previous != includeMtimes_.end() && previous->second != entry.second) {
+                changed = true;
+                break;
+            }
+        }
+    }
+    includeMtimes_ = std::move(current);
+    return changed;
 }
 
 bool ShaderCompiler::compileFile(ShaderFile& shader) {

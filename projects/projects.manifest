@@ -13,3 +13,4 @@ stanford_dragon|Stanford Dragon BRDF/BTDF PBR
 water_pool|Water Pool BRDF/BTDF/BSSRDF PBR
 glass_cup|DSDF Glass Cup (Dirac Delta BRDF/BTDF)
 bvh_scene|BVH Ray-Traced Gallery (Lights / Multi-Object)
+pbr_sampling|PBR Sampling (Chapter 8)

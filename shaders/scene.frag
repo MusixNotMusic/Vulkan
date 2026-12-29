@@ -70,6 +70,7 @@ const int MATERIAL_PBR_WATER_POOL = 1024;
 const int MATERIAL_PBR_POOL_TILES = 2048;
 const int MATERIAL_PBR_GLASS_DSDF = 4096;
 const int MATERIAL_PBR_BVH_SCENE = 8192;
+const int MATERIAL_PBR_SAMPLING_SCENE = 16384;
 
 const float PI = 3.14159265359;
 const float SUN_ENERGY = 12.5;
@@ -3451,6 +3452,8 @@ vec3 shadePbr(vec3 worldPosition, vec3 geometricNormal, vec3 viewDir, vec3 light
     return color;
 }
 
+#include "sampling_scene.glsl"
+
 void main() {
     vec4 texel = texture(uTexture, vUV);
     bool isPbr = (pc.materialFlags & MATERIAL_PBR) != 0;
@@ -3458,7 +3461,9 @@ void main() {
     float alpha = isPbr ? 1.0 : texel.a * pc.baseColor.a;
 
     vec3 color;
-    if ((pc.materialFlags & MATERIAL_UNLIT) != 0) {
+    if ((pc.materialFlags & MATERIAL_PBR_SAMPLING_SCENE) != 0) {
+        color = samplingShadeScene();
+    } else if ((pc.materialFlags & MATERIAL_UNLIT) != 0) {
         color = albedo * max(pc.emissive, 0.0);
     } else if (isPbr) {
         vec3 normal = normalize(vNormal);

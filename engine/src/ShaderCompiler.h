@@ -39,6 +39,7 @@ private:
     };
 
     void refreshFileList();
+    bool refreshIncludeList();
     bool compileFile(ShaderFile& shader);
     bool compileSceneVariants(const ShaderFile& sceneShader);
     bool runGlslc(const std::filesystem::path& source, const std::filesystem::path& output,
@@ -54,6 +55,7 @@ private:
     std::filesystem::path glslcPath_;
 
     std::vector<ShaderFile> files_;
+    std::unordered_map<std::string, std::filesystem::file_time_type> includeMtimes_;
     std::unordered_map<std::string, std::vector<uint32_t>> spirv_;
     std::map<std::string, std::string> errors_;
 };

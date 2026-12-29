@@ -69,6 +69,7 @@ Copy-Item -Force (Join-Path $root 'docs/whale_girl.png') $staging
 Copy-Item -Force (Join-Path $root 'docs/rdr2_clouds.png') $staging
 Copy-Item -Force (Join-Path $root 'docs/glass_cup.png') $staging
 Copy-Item -Force (Join-Path $root 'docs/bvh_scene.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/pbr_sampling.png') $staging
 
 # Runtime shader compiler (self-contained, no Vulkan SDK required).
 $glslc = $null
@@ -174,8 +175,8 @@ foreach ($project in $projects) {
 
 $projectLines = ($projects | ForEach-Object { "$($_.Id)=$($_.Name)" }) -join "`n"
 $buildInfo = @"
-Vulkan Solar System / Volumetric Clouds / RDR2 Clouds / Whale Girl / Glass Cup / BVH Scene
-============================================================================================
+Vulkan Solar System / Volumetric Clouds / RDR2 Clouds / Whale Girl / Glass Cup / BVH Scene / PBR Sampling
+=========================================================================================================
 Package: $packageName
 Platform: Windows x64
 Build configuration: RelWithDebInfo (Release)

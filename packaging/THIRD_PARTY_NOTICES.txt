@@ -129,6 +129,19 @@ requirements are listed below.
     the public domain under CC0 1.0
     (https://creativecommons.org/publicdomain/zero/1.0/).
 
+11. PBR Book Chapter 8 sampling comparison scene (original work)
+    Files: projects/pbr_sampling/src/App.cpp
+           shaders/sampling_scene.glsl
+           shaders/scene.frag (MATERIAL_PBR_SAMPLING_SCENE branch)
+    The analytic Cornell-style room, area light, spheres, deterministic RNG,
+    stratified / Halton low-discrepancy sequences, hemisphere / cosine /
+    cosine-power lobe mappings, NEE/MIS path integrators and HUD are original
+    runtime implementations in this project. No external models, textures or
+    book code/assets are included. Dedicated to the public domain under
+    CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). The sampling
+    topics follow the publicly described techniques in "Physically Based
+    Rendering: From Theory to Implementation", Chapter 8.
+
 The cloud sky backdrop and volumetric scattering code in shaders/cloud.frag are
 original to this project; the cloud density data is the adapted WDAS data set
 listed above. Full attribution is available in
