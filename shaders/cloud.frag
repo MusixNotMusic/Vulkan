@@ -12,6 +12,17 @@
 // dual-lobe Henyey-Greenstein phase function, a short secondary march toward
 // the sun for volumetric self-shadowing, and a 4-octave multiple-scattering
 // approximation. The backdrop is a procedural azure clear sky.
+//
+// Variant-0 field reuse (scene uniforms -> AppApi.h CloudSettings):
+//   cloudShape.x  in-scattering coefficient multiplier sigma_s scale
+//   cloudShape.y  density multiplier
+//   cloudShape.z  internal Emission intensity (0..4)
+//   cloudShape.w  internal Emission palette (0 amber, 1 cyan, 2 violet)
+//   cloudLook.x   out-scattering / extinction multiplier sigma_t scale
+//   cloudLook.w   forward silver-lining weight
+//   cloudQuality.x/y  primary / sun-shadow steps
+// The emission core is a localized volumetric source inside the cloud body;
+// its light also scatters through the surrounding cloud (internal lighting).
 
 layout(location = 0) in vec2 vNdc;
 
@@ -51,6 +62,15 @@ const vec3 CULL_RADII = vec3(4425.2245, 3470.2363, 5344.7614);
 const float EXTINCTION = 0.013;   // extinction per meter at density 1.0
 const float LIGHT_STEP = 80.0;    // meters
 const float SUN_ENERGY = 12.5;
+
+// Internal emission scene: a glowing plasma / molten heart embedded inside the
+// front face of the WDAS cloud body (~600 m below the outer billows).
+const vec3 EMIT_CENTER = vec3(-40.0, 2890.0, 280.0);
+const float EMIT_RADIUS = 900.0;
+const float EMIT_LIGHT_RANGE = 3500.0;
+const float EMIT_LIGHT_LUM = 5.5e7;        // internal light luminosity scale
+const float EMIT_SELF_RADIANCE = 0.18;     // volumetric emission per meter
+const float EMIT_SOFTEN = 520000.0;        // light softening radius^2 (m^2)
 
 float acesToneMap(float x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -136,6 +156,52 @@ vec3 sunTint(vec3 sunDir) {
     return mix(vec3(1.0, 0.58, 0.30), vec3(1.0, 0.98, 0.92), t);
 }
 
+// ---------------------------------------------------------------------------
+// Internal emission source (Emission) + internal lighting of the cloud body.
+// ---------------------------------------------------------------------------
+vec3 emissionPalette(int mode, float whiteHot) {
+    if (mode == 1) {
+        // Cyan plasma / blue lightning heart.
+        return mix(vec3(0.00, 0.42, 1.00), vec3(0.42, 0.86, 1.00), whiteHot);
+    }
+    if (mode == 2) {
+        // Violet storm / arcane thundercloud.
+        return mix(vec3(0.52, 0.06, 1.00), vec3(0.92, 0.42, 1.00), whiteHot);
+    }
+    // Molten amber / ember heart (default).
+    return mix(vec3(1.00, 0.21, 0.02), vec3(1.00, 0.66, 0.20), whiteHot);
+}
+
+// Volumetric emission profile: tight white-hot core, softer halo and animated
+// plasma/ember tendrils. Returns 0 outside 2.5 core radii (cheap early out).
+float emissionShape(vec3 p, float time) {
+    vec3 q = (p - EMIT_CENTER) / EMIT_RADIUS;
+    float r2 = dot(q, q);
+    if (r2 > 6.25) {
+        return 0.0;
+    }
+    float n1 = sin(q.x * 5.3 + time * 1.35 + 1.5 * sin(q.y * 3.7 - time * 0.8));
+    float n2 = sin(q.y * 6.1 - time * 1.05 + 1.3 * sin(q.z * 4.4 + time * 0.7));
+    float n3 = sin(q.z * 5.7 + time * 1.55 + 1.2 * sin(q.x * 4.1 - time * 0.6));
+    float wisps = 0.62 + 0.38 * (0.5 * n1 * n2 + 0.5 * n3);
+    float core = exp(-r2 * 6.0);
+    float halo = exp(-r2 * 1.25) * 0.38;
+    float tendrils = smoothstep(0.18, 0.85, wisps) * exp(-r2 * 1.7) * 0.55;
+    return clamp((core + halo + tendrils) * mix(0.65, 1.12, wisps), 0.0, 1.6);
+}
+
+// Coarse transmittance from a cloud sample toward the emission core (4 taps at
+// mip 2.4); only called inside EMIT_LIGHT_RANGE so the extra cost stays local.
+float emissionShadow(vec3 p, vec3 dir, float dist, float densityScale, float outScatter) {
+    float tau = 0.0;
+    float ds = dist * 0.25;
+    for (int k = 0; k < 4; ++k) {
+        vec3 q = p + dir * (ds * (float(k) + 0.5));
+        tau += volumeDensityLod(q, 2.4) * ds * densityScale * EXTINCTION * outScatter;
+    }
+    return exp(-tau);
+}
+
 void main() {
     vec4 world = scene.inverseViewProj * vec4(vNdc, 1.0, 1.0);
     vec3 rd = normalize(world.xyz / world.w - scene.cameraPosition.xyz);
@@ -150,18 +216,38 @@ void main() {
     if (intersectVolume(ro, rd, tNear, tFar)) {
         tNear = max(tNear, 0.0);
 
-        int steps = int(clamp(scene.cloudQuality.x, 8.0, 512.0));
+        float densityScale = scene.cloudShape.y;
+        // Decoupled radiative coefficients: sigma_s scaled by inScatter,
+        // sigma_t (absorption + scattering extinction) scaled by outScatter.
+        float inScatter = clamp(scene.cloudShape.x, 0.0, 3.0);
+        float outScatter = clamp(scene.cloudLook.x, 0.05, 4.0);
+
+        // Adaptive primary sampling: thin/low-extinction media need fewer
+        // samples because optical transmittance decays slowly; high density
+        // keeps the full nominal step count (keeps low-density Emission views
+        // at interactive frame rates without changing the look).
+        float opticalLoad = densityScale * clamp(outScatter, 0.10, 2.0);
+        float stepFactor = mix(0.40, 1.0, smoothstep(0.15, 0.85, opticalLoad));
+        int steps = int(clamp(floor(scene.cloudQuality.x * stepFactor), 80.0, 512.0));
         int lightSteps = int(clamp(scene.cloudQuality.y, 1.0, 32.0));
         float dt = (tFar - tNear) / float(steps);
-        // Start every ray at the center of its first step. A per-pixel dither
-        // here makes the grain boil whenever the camera orbits; with 320
-        // primary steps the residual banding is negligible and the march is
-        // stationary in screen space while rotating.
+        // Start every ray at the center of its first step (stationary screen-
+        // space sampling; no per-pixel dither boil while orbiting).
         float t = tNear + dt * 0.5;
 
-        float densityScale = scene.cloudShape.y;
-        float albedo = 0.98;
+        float emissionIntensity = max(scene.cloudShape.z, 0.0);
+        int emissionMode = int(clamp(scene.cloudShape.w + 0.5, 0.0, 2.0));
+        float albedo = clamp(0.98 * inScatter / outScatter, 0.0, 3.0);
         float silver = scene.cloudLook.w;
+        float time = scene.skyParams.x;
+        float emissionPulse = 0.86 + 0.14 * sin(time * 2.1 + sin(time * 0.73) * 1.6);
+        if (emissionMode == 2) {
+            // Occasional violet-storm flicker.
+            emissionPulse *= 0.84 + 0.16 * sin(time * 7.3 + sin(time * 2.9) * 1.8);
+        }
+        float emitI = emissionIntensity * emissionPulse;
+        vec3 emitColor = emissionPalette(emissionMode, 0.08);
+        vec3 emitHot = emissionPalette(emissionMode, 0.32);
 
         vec3 sunColor = sunTint(sunDir) * scene.lightColor.rgb * scene.lightPosition.w * SUN_ENERGY;
         // Sky light: soft blue-white ambient, slightly occluded near the cloud
@@ -181,6 +267,19 @@ void main() {
             vec3 p = ro + rd * t;
             // Mip 0 keeps the full eighth-resolution detail on the primary ray.
             float density = volumeDensityLod(p, 0.0);
+
+            // Volumetric Emission: direct radiance from the internal heart,
+            // attenuated by the current camera-path transmittance. The heart
+            // sits at the density-weighted centre of the cloud, so at high
+            // density its light is trapped inside the cloud body; lowering
+            // density lets the emission scatter out through the cloud shell.
+            if (emitI > 0.001) {
+                float es = emissionShape(p, time);
+                if (es > 0.001) {
+                    accumulated += transmittance * emitHot * (emitI * es * EMIT_SELF_RADIANCE * dt);
+                }
+            }
+
             if (density > 0.002) {
                 // Secondary march toward the sun for volumetric self-shadowing.
                 // Coarser mip levels prefilter the thin high-density shell so
@@ -196,7 +295,7 @@ void main() {
                         // Left the cloud box; further samples contribute nothing.
                         break;
                     }
-                    lightOpticalDepth += lightDensity * LIGHT_STEP * densityScale * EXTINCTION;
+                    lightOpticalDepth += lightDensity * LIGHT_STEP * densityScale * EXTINCTION * outScatter;
                 }
 
                 float lightTransmittance = multiScatterTransmittance(lightOpticalDepth) *
@@ -210,9 +309,27 @@ void main() {
                 vec3 ambient = ambientSky * ambientOcclusion;
 
                 vec3 direct = sunColor * phase * lightTransmittance * directWeight;
-                vec3 radiance = vec3(albedo) * (direct + ambient);
 
-                float sigma = density * densityScale * EXTINCTION;
+                // Internal emission lighting the surrounding cloud medium:
+                // point-light falloff + HG phase + coarse shadow through cloud.
+                vec3 internal = vec3(0.0);
+                if (emitI > 0.001) {
+                    vec3 toCore = EMIT_CENTER - p;
+                    float coreDist2 = dot(toCore, toCore);
+                    if (coreDist2 < EMIT_LIGHT_RANGE * EMIT_LIGHT_RANGE) {
+                        float coreDist = sqrt(coreDist2);
+                        vec3 Lcore = toCore / max(coreDist, 1.0);
+                        float coreCos = dot(Lcore, rd);
+                        float corePhase = 0.68 * henyeyGreenstein(coreCos, 0.28) +
+                                          0.32 * henyeyGreenstein(coreCos, -0.18);
+                        float coreVis = emissionShadow(p, Lcore, coreDist, densityScale, outScatter);
+                        float corePower = EMIT_LIGHT_LUM * emitI / (coreDist2 + EMIT_SOFTEN);
+                        internal = emitColor * (corePower * corePhase * coreVis);
+                    }
+                }
+                vec3 radiance = vec3(albedo) * (direct + ambient + internal);
+
+                float sigma = density * densityScale * EXTINCTION * outScatter;
                 float stepTransmittance = exp(-sigma * dt);
                 float scattered = 1.0 - stepTransmittance;
 

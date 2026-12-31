@@ -65,6 +65,11 @@ Copy-Item -Force (Join-Path $root 'packaging/README.txt') $staging
 Copy-Item -Force (Join-Path $root 'packaging/THIRD_PARTY_NOTICES.txt') $staging
 Copy-Item -Force (Join-Path $root 'docs/screenshot.png') $staging
 Copy-Item -Force (Join-Path $root 'docs/volumetric_clouds.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/volumetric_clouds_clean.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/volumetric_clouds_emission.jpg') $staging
+Copy-Item -Force (Join-Path $root 'docs/volumetric_clouds_scatter.jpg') $staging
+Copy-Item -Force (Join-Path $root 'docs/volumetric_clouds_presets.jpg') $staging
+Copy-Item -Force (Join-Path $root 'docs/volumetric_clouds_density.jpg') $staging
 Copy-Item -Force (Join-Path $root 'docs/whale_girl.png') $staging
 Copy-Item -Force (Join-Path $root 'docs/rdr2_clouds.png') $staging
 Copy-Item -Force (Join-Path $root 'docs/glass_cup.png') $staging

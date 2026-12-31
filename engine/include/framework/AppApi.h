@@ -297,7 +297,17 @@ struct OverlayText {
 // Volumetric cloud layer rendered by a full-screen sky pass that replaces the
 // regular sky pass. `variant` selects the shader:
 //   0 = cloud.frag: WDAS cloud density volume (Beer-Lambert extinction,
-//       dual-lobe Henyey-Greenstein phase, sun ray-march, multi-scattering).
+//       dual-lobe Henyey-Greenstein phase, sun ray-march, multi-scattering,
+//       decoupled in-/out-scattering controls and an internal volumetric
+//       emission core that lights the surrounding cloud). Variant 0 field
+//       meanings (ABI-compatible reuse of existing fields):
+//         coverage             in-scattering coefficient multiplier (σs scale)
+//         density              base density multiplier
+//         baseAltitude         internal emission (Emission) intensity 0..4
+//         topAltitude          emission palette index (0 amber, 1 cyan, 2 violet)
+//         wind                 out-scattering / extinction multiplier (σt scale)
+//         silver               forward-scattering silver-lining boost
+//         steps / lightSteps   primary / sun-shadow march samples
 //   1 = rdr2_clouds.frag: procedural RDR2-style clouds (SIGGRAPH 2019) +
 //       physically based sky/atmosphere (Hillaire, EGSR 2020):
 //       dynamic 2D weather map (FrameOutput::weatherTextureId -> scene-set
@@ -319,11 +329,11 @@ struct OverlayText {
 //         atmosphereLutTextureId  RGBA16F "H2D1" transmittance + multiscatter LUT
 struct CloudSettings {
     uint32_t enabled = 0;
-    float coverage = 0.55f;       // variant 0: reserved; variant 1: coverage scale
-    float density = 1.0f;         // extinction multiplier
-    float baseAltitude = 1100.0f; // variant 1: cloud shell base altitude (m)
-    float topAltitude = 4000.0f;  // variant 1: cloud shell top altitude (m)
-    float wind = 1.0f;            // variant 1: wind / evolution speed
+    float coverage = 0.55f;       // v0: in-scatter σs multiplier; v1: coverage scale
+    float density = 1.0f;         // density / extinction multiplier
+    float baseAltitude = 1100.0f; // v0: internal emission intensity; v1: shell base (m)
+    float topAltitude = 4000.0f;  // v0: emission palette (0..2); v1: shell top (m)
+    float wind = 1.0f;            // v0: out-scatter σt multiplier; v1: wind speed
     float noiseScale = 1.0f / 18000.0f; // variant 1: weather map world scale
     float detail = 0.35f;         // variant 1: erosion strength
     float silver = 1.0f;          // forward-scattering silver-lining boost

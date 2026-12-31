@@ -236,7 +236,7 @@ cmake --build build/vs --config Debug
 - `assets/disney_cloud/wdas_cloud_eighth_density.r8v` — 由 WDAS Cloud Data Set 的 `wdas_cloud_eighth.vdb` 转换的 250×170×307 R8 三维密度纹理（12.44 MiB）。原数据 **© 2017 Disney Enterprises, Inc.**，**CC BY-SA 3.0**（https://creativecommons.org/licenses/by-sa/3.0/）；参考照片 **Kevin Udy**，Colorado Clouds Blog（https://coclouds.com/436/cumulus/2012-07-26/），同为 **CC BY-SA 3.0**。
 - 来源仓库：https://github.com/datalad-datasets/disneyanimation-cloud ；官方归档：https://assets.disneyanimation.com/wdas_cloud.zip （`wdas_cloud/README.txt`）。
 - 修改说明：仅提取 `density` 网格、裁剪到 active voxel 包围盒并做 `sqrt` 8-bit 编码（`V3D1` 头）；适配后的体积文件按相同 CC BY-SA 3.0 许可分发。完整署名与许可链接：`assets/disney_cloud/ATTRIBUTION.md`。
-- 天空背景、辐射传输着色器与 HUD 为本项目原创实现（`shaders/cloud.frag`、`projects/volumetric_clouds/src/App.cpp`）。
+- 天空背景、辐射传输着色器（含内/外散射独立系数、内部 Emission 体积发光核心与云体内部散射照明）与 HUD 为本项目原创实现（`shaders/cloud.frag`、`projects/volumetric_clouds/src/App.cpp`），CC0。
 
 **RDR2 风格体积云 + 物理大气** — 运行时云层形态与 2D 天气图由 `projects/rdr2_clouds/src/WeatherSimulation.{h,cpp}` 在 CPU 上实时演化（双层气压/风/水汽/云水反馈模拟，128×128 RGBA8 ping-pong 动态纹理 + GPU mip 链），`assets/rdr2_clouds/{shape_noise.v4d, detail_noise.v4d}` 由 `tools/generate_rdr2_cloud_assets.py` 程序化生成（NumPy 周期 Perlin / Worley，CC0）；`assets/rdr2_clouds/weather.png` / `weather_preview.jpg` 保留为同一脚本生成的静态程序化参考/基线（运行时不再加载）；`assets/rdr2_clouds/atmosphere_lut.h2d` 由 `tools/generate_atmosphere_luts.py` 按 EGSR 2020 论文的 Earth 大气参数生成（透射率 / 多次散射 LUT，CC0），均不含任何游戏素材或第三方数据；实现思路参考 SIGGRAPH 2019 演讲 *Creating the Atmospheric World of Red Dead Redemption 2: A Complete and Integrated Solution*（F. Bauer, Rockstar Games）与 EGSR 2020 论文 *A Scalable and Production Ready Sky and Atmosphere Rendering Technique*（S. Hillaire），与 Rockstar / Take-Two / Epic Games 无关。
 
@@ -321,7 +321,7 @@ micromamba run -p build/vdb_env python tools\convert_disney_cloud.py  # 需要 O
 │  ├─ bump_floor_scene.glsl      # PBRT Ch.10.5.4 Bump Mapping 多层地砖大厅：双图集（颜色 + R高度/G缝隙/B粗糙度/A金属度）、三层旋转 OBB 平台 + 环带 + 板岩广场、前向差分法线、4-tap 软阴影、金属度 PBR、光照/高度/法线视图与 2×2 超采样
 │  ├─ dragon_fog_scene.glsl      # PBRT Ch.11.1 体积散射：128×68×96 R8 SDF 体积软阴影/自阴影/AO 与相机命中、高度 + 2 层噪声雾密度、双叶 Henyey–Greenstein 相函数、48 步抖动体积光线步进、Beer–Lambert 相机/灯光透射、龙/圆台/黑白棋盘格大理石地面 GGX PBR、三材质与 Final/Scatter/Fog-off 视图
 │  ├─ sky.vert / sky.frag        # 星空/天空纹理 + 太阳辉光 + 可调 skyTint 色调
-│  ├─ cloud.frag                 # WDAS 体积云：3D 纹理采样、Beer-Lambert、HG 相位、太阳步进、深蓝天空背景
+│  ├─ cloud.frag                 # WDAS 体积云：3D 纹理采样、Beer-Lambert、HG 相位、太阳步进、深蓝天空背景；独立内散射 σs / 外散射 σt 系数与内部 Emission 发光核心 + 内部散射照明
 │  ├─ rdr2_clouds.frag           # RDR2 风格程序化体积云 + 物理大气（动态天气图 + 云型高度梯度 + 3D 噪声 + 球壳云层 + 棋盘地面 + 物理 LUT 空气透视 + 透射率/天空视图/多次散射 LUT）
 │  ├─ sky_view_lut.frag          # 动态物理 Sky-View LUT（192×108 RGBA16F，Rayleigh/Mie/臭氧散射 + 遮挡/透射率）
 │  ├─ atmosphere_common.glsl     # 共享大气参数/介质/相位函数/LUT 参数化（Hillaire 2020）
@@ -397,7 +397,7 @@ fw::FrameOutput {
 - 每帧最多 64 个 mesh、32 个世界标签、12 行 HUD、16 个阴影球。
 - 轨道用程序生成的扁平 ribbon 三角形（512 段），避免线段宽度限制。
 - 体积云由全屏 sky pass 绘制：`cloud.enabled != 0` 且 `cloud.variant == 0` 时用 `cloud.frag`（绑定 `skyTextureId` 指向的 3D R8 密度纹理，带 mip 链）；`cloud.variant == 1` 时用 `rdr2_clouds.frag`（set 1 binding 0 = `skyTextureId` 指向的 RGBA 形状体积；scene-set binding 1 = `volumeAuxTextureId` 指向的 RGBA 细节体积；scene-set binding 2 = 引擎每帧渲染的动态 Sky-View LUT；scene-set binding 3 = `cloud.atmosphereLutTextureId` 指向的静态 RGBA16F 大气 LUT 图集；scene-set binding 4 = `weatherTextureId` 指向的动态 RGBA8 天气图，set 1 binding 1 不再使用）；`cloud.variant == 2` 时使用 `rdr2_clouds_v2.frag` + `rdr2_clouds_v2_temporal.frag` + `rdr2_clouds_v2_composite.frag`；`cloud.enabled = 0` 时使用普通 `sky.frag`。
-- `volumetric_clouds` 不提交任何 mesh，只输出全屏体积云与 HUD 文字；深蓝天空背景与晚霞色带直接由 `cloud.frag` 生成。
+- `volumetric_clouds` 不提交任何 mesh，只输出全屏体积云与 HUD 文字；深蓝天空背景与晚霞色带直接由 `cloud.frag` 生成（`H` 或 `CLOUD_HUD=0` 隐藏全部文字叠加面板）；`cloudShape.x`（内散射 σs 倍率）、`cloudLook.x`（外散射/消光 σt 倍率）、`cloudShape.z`（内部 Emission 强度）与 `cloudShape.w`（排放调色板 0 熔金 / 1 青蓝 / 2 紫晶）驱动内部发光核心的体积排放与对周围云体的内部散射照明（核心位于云体密度加权质心 `EMIT_CENTER=(-40,2890,280)`、半径 900 m、作用范围 3500 m、4 步粗粒度阴影；高密度时内部排放被遮蔽，降低密度到 0.05–0.25 或降低外散射后可从内部中心散射而出；主步数随 `densityScale×outScatter` 自适应缩放）。
 - `rdr2_clouds` 同样不提交任何 mesh：App 每帧步进 CPU 双层天气模拟（10 Hz，ping-pong 更新两张动态 128×128 RGBA8 天气图）并通过 `weatherTextureId` 传入；先由 `sky_view_lut.frag` 将物理天空渲染到 192×108 RGBA16F Sky-View LUT，再由全屏 pass 解析绘制球壳体积云、物理天空/太阳、海平面棋盘星球地面与物理 LUT 空气透视；默认按海拔自动选择分辨率（低于 6.3 km 全分辨率，高于 6.6 km `halfRes = 1` 半分辨率 + 双三次合成）。
 - `whale_girl` 在同一帧提交：棋盘地面（1 个 `MATERIAL_PBR` quad，程序化棋盘贴图平铺）+ 3 个 `MATERIAL_PBR` 角色网格（身体 / 女仆装 / 鱼尾配件，CPU 蒙皮后的动态顶点）+ 1 个 `MATERIAL_UNLIT | MATERIAL_TRANSPARENT` 接触阴影 quad + 可选的 `MATERIAL_UNLIT | MATERIAL_OVERLAY` 骨架叠加网格；**不启用**体积云（`cloud.enabled = 0`），仅用 `sky.frag` 渐变天空 + 平行光太阳 + 半球环境光的常规 PBR 光照。
 
@@ -565,7 +565,11 @@ out->overlays[out->overlayCount++] = {"太阳系模拟", 0.025f, 0.03f, 26.0f, c
 out->skyTextureId = cloudVolume;       // fw::TEXTURE_CLAMP | fw::TEXTURE_VOLUME
 out->cloud.enabled = 1;
 out->cloud.variant = 0;                // 默认值；WDAS 云 shader 使用固定模型包围盒
-out->cloud.density = 1.0f;             // 消光系数倍率
+out->cloud.coverage = 1.0f;            // 内散射 σs 系数倍率（inScatter）
+out->cloud.density = 1.0f;             // 基础密度/消光倍率
+out->cloud.wind = 1.0f;                // 外散射/消光 σt 系数倍率（outScatter）
+out->cloud.baseAltitude = 1.0f;        // 内部 Emission 强度（0..4）
+out->cloud.topAltitude = 0.0f;         // Emission 调色板（0 熔金 / 1 青蓝 / 2 紫晶）
 out->cloud.silver = 1.0f;              // 银边前向散射权重
 out->cloud.steps = 320.0f;             // 主光线步数（中画质）
 out->cloud.lightSteps = 20.0f;         // 太阳方向阴影步数
@@ -784,7 +788,7 @@ dist/
 - `dist/VulkanSolarSystem-win64.zip` 解压到独立临时目录后启动通过：
   - `start.cmd`（太阳系）
   - `start-scene_template.cmd`
-  - `start-volumetric_clouds.cmd`（WDAS Cloud，加载包内 `assets/disney_cloud/wdas_cloud_eighth_density.r8v`）
+  - `start-volumetric_clouds.cmd`（WDAS Cloud，加载包内 `assets/disney_cloud/wdas_cloud_eighth_density.r8v`；默认含 Emission 内部发光核心，`Z/X` 内散射、`F/G` 外散射、`O/P` 排放、`M` 调色板）
   - `start-rdr2_clouds.cmd` / `start-rdr2_clouds_v2.cmd`（RDR2 云，加载包内 `assets/rdr2_clouds/`）
   - `start-stanford_dragon.cmd` / `start-water_pool.cmd` / `start-glass_cup.cmd`（各自 `assets/<project>/`）
   - `start-bvh_scene.cmd`（场景与 BVH 运行时程序化生成）

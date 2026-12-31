@@ -44,7 +44,7 @@
 | --- | --- | --- | --- |
 | `solar_system`（默认） | DLL | 太阳 + 8 行星 + 月球、开普勒椭圆轨道、解析软阴影/土星环阴影、文字标注 | [`projects/solar_system/README.md`](projects/solar_system/README.md) |
 | `scene_template` | DLL | 最小场景模板：旋转地球纹理方块，演示 App 导出接口与热重载 | [`projects/scene_template/README.md`](projects/scene_template/README.md) |
-| `volumetric_clouds` | DLL | WDAS 真实云密度 3D 纹理、Beer-Lambert、HG 相位、太阳步进自阴影 | [`projects/volumetric_clouds/README.md`](projects/volumetric_clouds/README.md) |
+| `volumetric_clouds` | DLL | WDAS 真实云密度 3D 纹理、Beer-Lambert、HG 相位、太阳步进自阴影；**内散射 σs / 外散射 σt 独立数值调节**（`Z/X`、`F/G`），**内部云体 Emission 发光核心 + 内部散射照明**（`O/P`、`M` 三色调色板），`H` 隐藏全部文字面板；**内部云体 Emission 发光核心 + 内部散射照明**（核心位于云体内部中心，高密度被遮蔽、低密度可散射而出，`O/P`、`M` 三色调色板），4 光照预设，约 69 FPS | [`projects/volumetric_clouds/README.md`](projects/volumetric_clouds/README.md) |
 | `rdr2_clouds` | DLL | RDR2 风格程序化体积云 + CPU 双层天气模拟 + Hillaire EGSR 2020 物理大气与物理 LUT 空气透视 | [`projects/rdr2_clouds/README.md`](projects/rdr2_clouds/README.md) |
 | `rdr2_clouds_v2` | DLL | RDR2 云 v2：半分辨率时域重投影 + 历史累积、线性 HDR、高层卷云、调试视图 | [`projects/rdr2_clouds_v2/README.md`](projects/rdr2_clouds_v2/README.md) |
 | `stanford_dragon` | DLL | 斯坦福龙 PBR：BRDF 反射 + BTDF 透射/厚度衰减/色散 + BSSRDF 次表面散射 | [`projects/stanford_dragon/README.md`](projects/stanford_dragon/README.md) |
@@ -66,7 +66,7 @@
 - **混合多项目架构**：`engine_core` 静态库 + 场景 DLL + 独立 exe；`--project <id>` 选择项目，`--list-projects` 查看全部。
 - **Shader 热重载 + C++ 场景 DLL 热重载**：保存代码/着色器不重启窗口；编译失败保留上一份可用管线/DLL。
 - **Vulkan 1.3 自包含渲染器**：dynamic rendering、2 frames in flight、4× MSAA、ACES tone mapping、WIC 2D/3D/H2D1/动态纹理、GDI 中文文字与碰撞避让；无 GLFW/GLM/stb/ImGui 依赖。
-- **现代渲染专题**：GGX PBR 与法线贴图、体积云与物理大气、BRDF/BTDF/BSSRDF、DSDF 多界面玻璃光线追踪、SAH BVH 与 DDA/Octree/VDB/SDF 对比加速结构实时光线追踪、PBR Book 第 8 章单场景多采样策略（含 Halton/Sobol/Hammersley 低差异序列）实时对比、PBRT 第 10 章镜面反射/透射射线微分与纹理 mip 足迹过滤、UVMapping 瓷砖立方体 / PlanarMapping 青花瓷瓶 / SphericalMapping 胡桃木球 / CylindricalMapping 摩卡壶四个独立材质场景、以及 PBRT 10.4 图像纹理（Point / Bilinear / Trilinear / EWA 8× 各向异性过滤、wrap 模式与 scale/invert）与 10.5.4 Bump Mapping 地砖浮雕（Alpha 高度数据前向差分扰动法线）、可 360° 环绕旋转的多层地砖大厅 Bump 场景、以及 PBRT 11.1 体积散射过程（斯坦福龙 xyzrgb 扫描 + 聚光灯穿雾：Beer–Lambert 透射、双叶 HG 单次散射、3D SDF 体积软阴影、可环绕相机与三种雾视图）。
+- **现代渲染专题**：GGX PBR 与法线贴图、体积云与物理大气（WDAS 体积云支持内散射 / 外散射独立系数与内部 Emission 发光核心照明云体）、BRDF/BTDF/BSSRDF、DSDF 多界面玻璃光线追踪、SAH BVH 与 DDA/Octree/VDB/SDF 对比加速结构实时光线追踪、PBR Book 第 8 章单场景多采样策略（含 Halton/Sobol/Hammersley 低差异序列）实时对比、PBRT 第 10 章镜面反射/透射射线微分与纹理 mip 足迹过滤、UVMapping 瓷砖立方体 / PlanarMapping 青花瓷瓶 / SphericalMapping 胡桃木球 / CylindricalMapping 摩卡壶四个独立材质场景、以及 PBRT 10.4 图像纹理（Point / Bilinear / Trilinear / EWA 8× 各向异性过滤、wrap 模式与 scale/invert）与 10.5.4 Bump Mapping 地砖浮雕（Alpha 高度数据前向差分扰动法线）、可 360° 环绕旋转的多层地砖大厅 Bump 场景、以及 PBRT 11.1 体积散射过程（斯坦福龙 xyzrgb 扫描 + 聚光灯穿雾：Beer–Lambert 透射、双叶 HG 单次散射、3D SDF 体积软阴影、可环绕相机与三种雾视图）。
 - **完整工程链**：CMake/Ninja、Debug validation、Release 打包脚本（含运行库、`vulkan-1.dll`、`glslc.exe` 与全部场景资源）。
 - **可复现资源**：程序化生成脚本 + 第三方资产署名与许可证清单。
 

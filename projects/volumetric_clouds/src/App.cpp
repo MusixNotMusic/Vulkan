@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 
@@ -38,19 +39,32 @@ constexpr float kSunElevationMax = 1.25f;
 
 constexpr float kPi = 3.14159265358979323846f;
 
+constexpr float kInScatterMin = 0.20f;
+constexpr float kInScatterMax = 2.00f;
+constexpr float kOutScatterMin = 0.20f;
+constexpr float kOutScatterMax = 2.00f;
+constexpr float kEmissionMin = 0.00f;
+constexpr float kEmissionMax = 4.00f;
+constexpr int kEmissionModeCount = 3;
+const char* const kEmissionModeNames[kEmissionModeCount] = {"熔金琥珀", "青蓝等离子", "紫晶雷暴"};
+
 struct Preset {
     const char* name;
     float density;
     float exposure;
     float sunElevation;
     float sunAzimuth;
+    float inScatter;
+    float outScatter;
+    float emission;
+    int emissionMode;
 };
 
 constexpr Preset kPresets[] = {
-    {"晴日", 1.00f, 1.00f, 0.720f, -0.85f},
-    {"柔光", 0.90f, 1.05f, 0.520f, 0.75f},
-    {"逆光", 1.05f, 0.95f, 0.320f, 3.75f},
-    {"夕照", 1.00f, 1.00f, 0.180f, -0.65f},
+    {"晴日", 0.22f, 1.00f, 0.720f, -0.85f, 1.00f, 1.00f, 1.00f, 0},
+    {"柔光", 0.22f, 0.98f, 0.450f, -0.15f, 1.05f, 1.00f, 1.60f, 1},
+    {"逆光", 0.26f, 0.98f, 0.320f, 3.75f, 1.15f, 1.05f, 1.50f, 2},
+    {"夕照", 0.24f, 1.00f, 0.180f, -0.65f, 1.00f, 1.05f, 1.20f, 0},
 };
 constexpr int kPresetCount = static_cast<int>(sizeof(kPresets) / sizeof(kPresets[0]));
 
@@ -81,6 +95,10 @@ struct AppState {
     float exposure = kPresets[0].exposure;
     float sunElevation = kPresets[0].sunElevation;
     float sunAzimuth = kPresets[0].sunAzimuth;
+    float inScatter = kPresets[0].inScatter;
+    float outScatter = kPresets[0].outScatter;
+    float emission = kPresets[0].emission;
+    int emissionMode = kPresets[0].emissionMode;
     int presetIndex = 0;
     int qualityIndex = kDefaultQuality;
 
@@ -88,10 +106,11 @@ struct AppState {
     float lastMouseX = 0.0f;
     float lastMouseY = 0.0f;
     bool autoOrbit = false;
+    bool showHud = true;
     float cloudTime = 0.0f;
 
-    char infoLine[256] = {};
-    char statusLine[256] = {};
+    char infoLine[512] = {};
+    char statusLine[512] = {};
 };
 
 void markCustom(AppState& state) {
@@ -107,6 +126,10 @@ void applyPreset(AppState& state, int index) {
     state.exposure = preset.exposure;
     state.sunElevation = preset.sunElevation;
     state.sunAzimuth = preset.sunAzimuth;
+    state.inScatter = preset.inScatter;
+    state.outScatter = preset.outScatter;
+    state.emission = preset.emission;
+    state.emissionMode = preset.emissionMode;
     state.presetIndex = index;
 }
 
@@ -123,14 +146,15 @@ void resetScene(AppState& state) {
 void updateHudLines(AppState& state, float eyeAltitudeMeters) {
     const char* presetName = state.presetIndex >= 0 ? kPresets[state.presetIndex].name : "自定义";
     std::snprintf(state.infoLine, sizeof(state.infoLine),
-                  "预设 %s · 密度 %.2f · 曝光 %.2f · 太阳仰角 %.1f° · 相机 %.2f km",
+                  "预设 %s · 密度 %.2f · 曝光 %.2f · 太阳仰角 %.1f° · 内散射 ×%.2f · 外散射 ×%.2f · 相机 %.2f km",
                   presetName, state.density, state.exposure, state.sunElevation * 180.0f / kPi,
-                  eyeAltitudeMeters * 0.001f);
+                  state.inScatter, state.outScatter, eyeAltitudeMeters * 0.001f);
 
     const Quality& quality = kQualityLevels[state.qualityIndex];
     std::snprintf(state.statusLine, sizeof(state.statusLine),
-                  "WDAS Cloud 250×170×307 · 画质 %s · 步进 %d × %d · Beer-Lambert · 双叶 HG · 多次散射近似",
-                  quality.name, static_cast<int>(quality.steps), static_cast<int>(quality.lightSteps));
+                  "WDAS Cloud 250×170×307 · 画质 %s · 步进 %d × %d · 内部排放 Emission ×%.2f（%s） · 双叶 HG · 多次散射近似",
+                  quality.name, static_cast<int>(quality.steps), static_cast<int>(quality.lightSteps),
+                  state.emission, kEmissionModeNames[std::clamp(state.emissionMode, 0, kEmissionModeCount - 1)]);
 }
 
 fw::Vec3 sunDirection(float elevation, float azimuth) {
@@ -160,16 +184,69 @@ FW_APP_EXPORT bool fwAppInit(const fw::EngineApi* api, void** outState) {
                              fw::TEXTURE_CLAMP | fw::TEXTURE_VOLUME);
     }
     resetScene(*state);
+
+    // Optional debug / capture overrides.
+    if (const char* v = std::getenv("CLOUD_PRESET")) {
+        applyPreset(*state, std::clamp(std::atoi(v), 0, kPresetCount - 1));
+    }
+    if (const char* v = std::getenv("CLOUD_YAW")) state->yaw = static_cast<float>(std::atof(v));
+    if (const char* v = std::getenv("CLOUD_PITCH")) {
+        state->pitch = std::clamp(static_cast<float>(std::atof(v)), kPitchMin, kPitchMax);
+    }
+    if (const char* v = std::getenv("CLOUD_DIST")) {
+        state->distance = std::clamp(static_cast<float>(std::atof(v)), kDistanceMin, kDistanceMax);
+    }
+    if (const char* v = std::getenv("CLOUD_AUTOROT")) {
+        state->autoOrbit = !(std::strcmp(v, "0") == 0 || std::strcmp(v, "false") == 0);
+    }
+    if (const char* v = std::getenv("CLOUD_HUD")) {
+        state->showHud = !(std::strcmp(v, "0") == 0 || std::strcmp(v, "false") == 0 || std::strcmp(v, "off") == 0);
+    }
+    if (const char* v = std::getenv("CLOUD_QUALITY")) {
+        state->qualityIndex = std::clamp(std::atoi(v), 0, kQualityCount - 1);
+    }
+    if (const char* v = std::getenv("CLOUD_DENSITY")) {
+        state->density = std::clamp(static_cast<float>(std::atof(v)), 0.05f, 2.50f);
+    }
+    if (const char* v = std::getenv("CLOUD_EXPOSURE")) {
+        state->exposure = std::clamp(static_cast<float>(std::atof(v)), 0.50f, 2.00f);
+    }
+    if (const char* v = std::getenv("CLOUD_SUN_EL")) {
+        state->sunElevation = std::clamp(static_cast<float>(std::atof(v)), kSunElevationMin, kSunElevationMax);
+    }
+    if (const char* v = std::getenv("CLOUD_SUN_AZ")) state->sunAzimuth = static_cast<float>(std::atof(v));
+    if (const char* v = std::getenv("CLOUD_INSCATTER")) {
+        state->inScatter = std::clamp(static_cast<float>(std::atof(v)), kInScatterMin, kInScatterMax);
+    }
+    if (const char* v = std::getenv("CLOUD_OUTSCATTER")) {
+        state->outScatter = std::clamp(static_cast<float>(std::atof(v)), kOutScatterMin, kOutScatterMax);
+    }
+    if (const char* v = std::getenv("CLOUD_EMISSION")) {
+        state->emission = std::clamp(static_cast<float>(std::atof(v)), kEmissionMin, kEmissionMax);
+    }
+    if (const char* v = std::getenv("CLOUD_EMISSION_MODE")) {
+        if (std::strcmp(v, "gold") == 0 || std::strcmp(v, "amber") == 0) {
+            state->emissionMode = 0;
+        } else if (std::strcmp(v, "cyan") == 0 || std::strcmp(v, "plasma") == 0) {
+            state->emissionMode = 1;
+        } else if (std::strcmp(v, "violet") == 0 || std::strcmp(v, "storm") == 0) {
+            state->emissionMode = 2;
+        } else {
+            state->emissionMode = std::clamp(std::atoi(v), 0, kEmissionModeCount - 1);
+        }
+    }
     updateHudLines(*state, state->target.y + state->distance * std::sin(state->pitch));
 
     if (api->setWindowTitle != nullptr) {
         api->setWindowTitle(api->user, "WDAS 体积云 · PBR Volumetric Cloud");
     }
     if (api->logMessage != nullptr) {
-        char message[256];
+        char message[360];
         std::snprintf(message, sizeof(message),
-                      "WDAS Cloud initialized: volume texture %u (250x170x307, 32 m/voxel), PBR scattering.",
-                      state->volumeTexture);
+                      "WDAS Cloud initialized: volume texture %u (250x170x307, 32 m/voxel); in-scatter %.2f, "
+                      "out-scatter %.2f, emission %.2f, palette %d.",
+                      state->volumeTexture, state->inScatter, state->outScatter, state->emission,
+                      state->emissionMode);
         api->logMessage(api->user, fw::LogLevel::Info, message);
     }
 
@@ -199,6 +276,9 @@ FW_APP_EXPORT void fwAppFrame(void* opaqueState, const fw::FrameInfo* info, fw::
     if (input.keyPressed['R'] != 0) {
         resetScene(*state);
     }
+    if (input.keyPressed['H'] != 0) {
+        state->showHud = !state->showHud;
+    }
     if (input.keyPressed['V'] != 0) {
         state->qualityIndex = (state->qualityIndex + 1) % kQualityCount;
     }
@@ -211,11 +291,41 @@ FW_APP_EXPORT void fwAppFrame(void* opaqueState, const fw::FrameInfo* info, fw::
         markCustom(*state);
     }
     if (input.keyPressed[VK_OEM_MINUS] != 0) {
-        state->density = std::clamp(state->density - 0.10f, 0.30f, 2.50f);
+        state->density = std::clamp(state->density - 0.05f, 0.05f, 2.50f);
         markCustom(*state);
     }
     if (input.keyPressed[VK_OEM_PLUS] != 0) {
-        state->density = std::clamp(state->density + 0.10f, 0.30f, 2.50f);
+        state->density = std::clamp(state->density + 0.05f, 0.05f, 2.50f);
+        markCustom(*state);
+    }
+    // In-scattering coefficient σs, out-scattering/extinction σt, and the
+    // internal volumetric emission core inside the cloud body.
+    if (input.keyPressed['Z'] != 0) {
+        state->inScatter = std::clamp(state->inScatter - 0.10f, kInScatterMin, kInScatterMax);
+        markCustom(*state);
+    }
+    if (input.keyPressed['X'] != 0) {
+        state->inScatter = std::clamp(state->inScatter + 0.10f, kInScatterMin, kInScatterMax);
+        markCustom(*state);
+    }
+    if (input.keyPressed['F'] != 0) {
+        state->outScatter = std::clamp(state->outScatter - 0.10f, kOutScatterMin, kOutScatterMax);
+        markCustom(*state);
+    }
+    if (input.keyPressed['G'] != 0) {
+        state->outScatter = std::clamp(state->outScatter + 0.10f, kOutScatterMin, kOutScatterMax);
+        markCustom(*state);
+    }
+    if (input.keyPressed['O'] != 0) {
+        state->emission = std::clamp(state->emission - 0.15f, kEmissionMin, kEmissionMax);
+        markCustom(*state);
+    }
+    if (input.keyPressed['P'] != 0) {
+        state->emission = std::clamp(state->emission + 0.15f, kEmissionMin, kEmissionMax);
+        markCustom(*state);
+    }
+    if (input.keyPressed['M'] != 0) {
+        state->emissionMode = (state->emissionMode + 1) % kEmissionModeCount;
         markCustom(*state);
     }
 
@@ -334,16 +444,26 @@ FW_APP_EXPORT void fwAppFrame(void* opaqueState, const fw::FrameInfo* info, fw::
     output->ambientColor[2] = 0.050f;
 
     output->cloud.enabled = state->volumeTexture != 0 ? 1u : 0u;
-    output->cloud.coverage = 1.0f;
+    // Variant-0 (cloud.frag) field reuse, see CloudSettings in AppApi.h:
+    //   coverage -> in-scatter coefficient multiplier
+    //   baseAltitude/topAltitude -> internal emission intensity / palette
+    //   wind -> out-scattering (extinction) coefficient multiplier
+    output->cloud.coverage = state->inScatter;
     output->cloud.density = state->density;
-    output->cloud.baseAltitude = kVolumeBaseY;
-    output->cloud.topAltitude = kVolumeTopY;
-    output->cloud.wind = 1.0f;
-    output->cloud.noiseScale = 1.0f / 5000.0f;
+    output->cloud.baseAltitude = state->emission;
+    output->cloud.topAltitude = static_cast<float>(state->emissionMode);
+    output->cloud.wind = state->outScatter;
+    output->cloud.noiseScale = 1.0f;
     output->cloud.detail = 1.0f;
     output->cloud.silver = 1.0f;
     output->cloud.steps = quality.steps;
     output->cloud.lightSteps = quality.lightSteps;
+
+    // H hides the complete text overlay panel for an unobstructed view / clean
+    // captures; press H again to restore it. CLOUD_HUD=0 starts hidden.
+    if (!state->showHud) {
+        return;
+    }
 
     fw::OverlayText& titleShadow = output->overlays[output->overlayCount++];
     titleShadow.text = "WDAS 体积云   PBR VOLUMETRIC CLOUD";
@@ -407,11 +527,11 @@ FW_APP_EXPORT void fwAppFrame(void* opaqueState, const fw::FrameInfo* info, fw::
 
     fw::OverlayText& controlsShadow = output->overlays[output->overlayCount++];
     controlsShadow.text =
-        "拖拽 环绕 · 滚轮 缩放 · WASD 平移 · Q/E 升降 · 方向键 太阳 · [ ] 曝光 · -/= 密度 · 1-4 预设 · V 画质 · "
-        "Space 自动环绕 · R 重置";
+        "拖拽 环绕 · 滚轮 缩放 · WASD 平移 · Q/E 升降 · 方向键 太阳 · [ ] 曝光 · -/= 密度 · Z/X 内散射 · "
+        "F/G 外散射 · O/P 排放 · M 排放色 · 1-4 预设 · V 画质 · H 隐藏文字 · Space 自动环绕 · R 重置";
     controlsShadow.x = 0.0266f;
-    controlsShadow.y = 0.9270f;
-    controlsShadow.sizePx = 12.0f;
+    controlsShadow.y = 0.9220f;
+    controlsShadow.sizePx = 11.5f;
     controlsShadow.color[0] = 0.01f;
     controlsShadow.color[1] = 0.02f;
     controlsShadow.color[2] = 0.03f;
@@ -420,8 +540,8 @@ FW_APP_EXPORT void fwAppFrame(void* opaqueState, const fw::FrameInfo* info, fw::
     fw::OverlayText& controls = output->overlays[output->overlayCount++];
     controls.text = controlsShadow.text;
     controls.x = 0.025f;
-    controls.y = 0.925f;
-    controls.sizePx = 12.0f;
+    controls.y = 0.920f;
+    controls.sizePx = 11.5f;
     controls.color[0] = 0.90f;
     controls.color[1] = 0.94f;
     controls.color[2] = 0.96f;

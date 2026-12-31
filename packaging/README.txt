@@ -3,7 +3,7 @@ Vulkan Solar System / Volumetric Clouds / Whale Girl / DSDF Glass Cup / BVH Scen
 
 一个基于 Vulkan 1.3 的多项目演示：
 - 太阳系模拟（开普勒轨道、行星自转、土星环、解析软阴影）
-- 基于 Walt Disney Animation Studios（WDAS）真实体积云数据集的 PBR 体积云（250×170×307 三维密度纹理；Beer-Lambert 消光、双叶 HG 相位、太阳步进阴影、多重散射近似、深蓝天空背景）
+- 基于 Walt Disney Animation Studios（WDAS）真实体积云数据集的 PBR 体积云（250×170×307 三维密度纹理；Beer-Lambert 消光、双叶 HG 相位、太阳步进阴影、多重散射近似、深蓝天空背景；**内散射 σs / 外散射 σt 独立系数 `Z/X`、`F/G`**；**内部云体 Emission 发光核心 + 内部散射照明 `O/P`、调色板 `M`**：核心位于云体内部中心，高密度被遮蔽、降低密度（`-` 键或 `CLOUD_DENSITY`，0.05–2.50）时从中心散射而出；熔金琥珀 / 青蓝等离子 / 紫晶雷暴，体积自发光 + 4 步阴影内部点光源照亮周围云体；`H` 隐藏/显示全部文字面板；4 个预设联动密度/太阳/散射/排放；约 69 FPS）
 - RDR2 风格程序化体积云 + 运行时双层天气模拟 + 物理天空（SIGGRAPH 2019 / EGSR 2020）：CPU 双层 2D 天气模拟（`WeatherSimulation`，128×128 周期网格 10 Hz：气压梯度风 + 摩擦入流 + 平流/扩散 + 辐合上升 + 凝结/蒸发/降水 + 低压反馈 + 高层水汽抬升/风切变，局部水汽源生成稀疏局部云团与大片晴空间隙），输出动态 RGBA8 天气图（覆盖/云型/湿度/风切变，双纹理 ping-pong + GPU mip 链，scene-set binding 4）；4 种云型预设（局部积云 / 层云-层积云 / 浓积云 / 积雨云，云壳 1.2–5.2 / 0.8–3.0 / 1.1–6.8 / 1.0–9.2 km）+ 高度梯度 + 128³ Perlin-Worley 形状 / 64³ Worley 细节 3D 噪声 + 风切变倾斜/湿度增厚；物理天空按 Hillaire EGSR 2020 实现：Rayleigh/Mie/臭氧介质、256×64 透射率 LUT、32×32 多次散射 LUT（Ψms）、每帧 192×108 Sky-View LUT，太阳圆盘逐像素按透射率合成、云层按高度采样太阳透射率（日落红化）与物理天空/地面环境光；**物理 LUT 空气透视**（地面 = Sky-View 入射散射 + 透射率 × 局部地面；云层按首个云命中深度用透射率 LUT 衰减 + Sky-View 前缀散射/云遮蔽补偿，向下射线回退 8 步介质积分）；解析盒式滤波抗锯齿棋盘地面 + 云影；全分辨率低空 / 高空半分辨率 RGBA16F + 全分辨率地面感知 Catmull-Rom 双三次合成按海拔自动切换；IGN 抖动与距离自适应步进（入云回退 + 粗 LOD 自阴影）；第一人称飞行 + 1–5 海拔预设 + 4 时间/天气预设；中画质约 82–156 FPS（高空半分辨率约 103 FPS）
 - DSDF 狄拉克δ分布玻璃杯（glass_cup）：白色墙壁的小屋内，一张三拼胡桃木板桌（高对比木纹 + 板缝 + 裙板/桌腿）上放着一只盛水玻璃杯 —— 每个空气/玻璃/水界面都是精确 Fresnel 加权的 δ-BRDF 镜面反射 + δ-BTDF Snell 折射，显式栈确定性追踪多界面路径和（最多 5 层界面事件、全反射、Beer-Lambert 玻璃/水体吸收、可选体积散射、R/G/B 三通道色散）；解析 SDF 圆角玻璃杯壳 + 水柱 + 木桌 + 白色房间（白色灰泥上墙、白色护墙板/腰线/踢脚线、黑白棋盘格立体瓷砖地面（倒角斜边/凹缝勾缝/抛光反射）、后墙唯一一扇 2×3 格白框窗户与窗外程序化蓝天白云/山丘/树篱、带窗棂阴影的窗格阳光光斑）；支持完整 DSDF / 仅反射 / 仅折射、3 组光照预设、水位/玻璃 IOR/色散/曝光调节与轨道相机；约 91 FPS
 - BVH 实时光线追踪展厅（bvh_scene）：App 在 CPU 上运行时生成 152 个图元（球/盒/圆柱/三角晶体）+ 31 种材质 + 6 个光源（3 个矩形面光源 + 3 个悬挂脉冲球灯），12 桶 SAH BVH（143 节点 / 72 叶 / 深度 9，约 0.1 ms）紧凑打包为 256×256 RGBA8 动态数据纹理（基础区 texel 0..4095 + 加速区 texel 4096..65535）；GPU 显式栈 BVH 遍历 + NEE 软阴影直接光照 + 金属/棋盘抛光地砖反射 + 玻璃 Fresnel 反射/折射/全反射（深度 ≤2）；支持 5 种可切换光线遍历加速结构（`V` 或 `BVH_ACCEL=0..4`：SAH BVH / DDA 均匀网格 / Octree / VDB 稀疏网格 / SDF 球追踪），共享同一场景/材质/光照/采样设置并记录结构构建耗时与统计；支持暖光画廊/霓虹夜展/冷白日光三组预设、完整光追/仅直接光/暴力遍历对比、1x–4x 旋转栅格抗锯齿与半透明 HUD 面板；默认均衡档 AA1 约 38 FPS（DDA 网格约 49 FPS）
@@ -91,12 +91,21 @@ Shift            加速移动
 上下方向键        调整太阳仰角
 左右方向键        调整太阳方位角
 [ / ]            降低 / 提高曝光
-- / =            降低 / 提高云密度
-1 - 4            晴日 / 柔光 / 逆光 / 夕照
+- / =            降低 / 提高云密度（0.05–2.50，步进 0.05；降低后内部中心 Emission 可散射而出）
+Z / X            降低 / 提高内散射系数 σs（×0.10，范围 0.20–2.00）
+F / G            降低 / 提高外散射（消光）系数 σt（×0.10，范围 0.20–2.00）
+O / P            降低 / 提高内部排放 Emission（−0.15 / +0.15，范围 0.00–4.00）
+M                切换内部排放调色板：熔金琥珀 / 青蓝等离子 / 紫晶雷暴
+1 - 4            晴日 / 柔光 / 逆光 / 夕照（联动密度、曝光、太阳、内/外散射与排放预设）
 V                循环画质（低 160×10 / 中 320×20 / 高 448×28）
+H                隐藏 / 显示全部文字叠加面板（标题、参数、操作提示、署名）
 Space            自动环绕开 / 关
 R                重置相机、预设与画质
 F5 / F6          重编译 shader / 重载场景 DLL
+
+HUD 显示：预设 / 密度 / 曝光 / 太阳仰角 / 内散射 ×值 / 外散射 ×值 / 相机高度；
+下一行显示画质 / 步进 / 内部排放 Emission ×值（调色板）/ 双叶 HG / 多次散射近似。
+按 H 可一键隐藏全部文字面板（再按恢复）；环境变量 CLOUD_HUD=0 可启动即隐藏。
 
 RDR2 风格体积云 + 物理天空操作
 -------------------------------
@@ -275,7 +284,12 @@ VCRUNTIME140.dll           VC++ runtime
 VCRUNTIME140_1.dll         VC++ runtime
 start*.cmd                 启动脚本
 screenshot.png             太阳系截图
-volumetric_clouds.png      体积云截图
+volumetric_clouds.png      体积云默认截图（Emission ×1.00 熔金琥珀）
+volumetric_clouds_clean.png 隐藏文字面板后的纯净画面（H / CLOUD_HUD=0）
+volumetric_clouds_emission.jpg 内部排放对比（Off / 熔金琥珀 / 青蓝等离子 / 紫晶雷暴）
+volumetric_clouds_scatter.jpg  内散射 / 外散射数值对照（×0.50 与 ×1.80）
+volumetric_clouds_presets.jpg  四预设对比（晴日 / 柔光 / 逆光 / 夕照）
+volumetric_clouds_density.jpg  云密度对内部中心 Emission 的影响（×1.00 遮蔽 → ×0.10 散射而出）
 rdr2_clouds.png            RDR2 风格程序化体积云 + 物理大气截图
 whale_girl.png             鲸鱼女孩 PBR 棋盘舞台截图
 glass_cup.png              DSDF 狄拉克δ分布玻璃杯截图
@@ -352,7 +366,8 @@ Visual Studio），普通玩家无需使用。请保留所有项目 DLL。
   参考照片：Kevin Udy, Colorado Clouds Blog（CC BY-SA 3.0）
   详见 assets/disney_cloud/ATTRIBUTION.md 与 assets/textures/ATTRIBUTION.md。
   云体密度数据及其改编版本（wdas_cloud_eighth_density.r8v）按 CC BY-SA 3.0 分发；
-  天空背景、辐射传输着色器与交互代码为本项目原创实现。
+  天空背景、辐射传输着色器（含内/外散射解耦、内部 Emission 体积发光核心与云体
+  内部散射照明）与交互代码为本项目原创实现，CC0。
 - RDR2 风格体积云与物理大气资源（assets/rdr2_clouds/）：运行时 2D 天气图由
   projects/rdr2_clouds/src/WeatherSimulation.{h,cpp} 在 CPU 上双层模拟生成（原创，
   CC0），不加载任何静态天气贴图或游戏素材；shape_noise.v4d / detail_noise.v4d 及
