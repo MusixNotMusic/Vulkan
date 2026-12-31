@@ -142,6 +142,143 @@ requirements are listed below.
     topics follow the publicly described techniques in "Physically Based
     Rendering: From Theory to Implementation", Chapter 8.
 
+12. PBRT Chapter 10 ray-differentials demo (original work)
+    Files: projects/ray_differentials/src/App.cpp
+           shaders/raydiff_scene.glsl
+           shaders/scene.frag (MATERIAL_PBR_RAYDIFF_SCENE branch)
+    The analytic texture gallery (patterned walls/floor, ceiling light panel,
+    chrome mirror sphere and IOR 1.5 dielectric glass sphere), CPU 512x512
+    pattern texture, specular reflection / transmission ray-differential
+    propagation, textureGrad mip filtering and footprint debug heat-map are
+    original runtime implementations in this project. No external models,
+    textures or book code/assets are included. Dedicated to the public domain
+    under CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). The
+    topics follow the publicly described techniques in "Physically Based
+    Rendering: From Theory to Implementation", Chapter 10.
+
+13. PBRT Chapter 10 texture coordinate generation demo (original work)
+    Files: projects/texture_mapping/src/App.cpp
+           shaders/texmapping_scene.glsl
+           shaders/scene.frag (MATERIAL_PBR_TEXMAPPING_SCENE branch)
+    The shared analytic studio and pedestal, CPU 2048x2048 procedural atlas
+    (2048x1024 walnut wood grain, 1024x1024 blue-and-white porcelain medallion,
+    1024x336 brushed stainless steel, six 320x320 art-deco ceramic tiles),
+    six-tile explicit-UV ceramic cube, SDF porcelain vase with planar
+    projection, walnut wood sphere with spherical mapping, octagonal moka pot
+    (frustums, OBB handle, triangular-prism spout, brass safety valve,
+    cylindrical brushed-steel mapping), GGX PBR shading with analytic studio
+    environment, neighbor-pixel tangent-plane UV footprint textureGrad
+    filtering, 2x2 supersampling and HUD are original runtime implementations
+    in this project. No external models, textures or book code/assets are
+    included. Dedicated to the public domain under CC0 1.0
+    (https://creativecommons.org/publicdomain/zero/1.0/). The topics follow the
+    publicly described techniques in "Physically Based Rendering: From Theory
+    to Implementation", Chapter 10.
+
+14. PBRT Chapter 10.4 image texture demo (original work)
+    Files: projects/image_texture/src/App.cpp
+           shaders/image_texture_scene.glsl
+           shaders/scene.frag (MATERIAL_PBR_IMAGETEX_SCENE branch)
+    The 1024x1024 procedural ornamental-tile image with aligned alpha height
+    field (grout grooves, raised rims, embossed checker teeth, stars and dots),
+    11-level RGBA mip evaluation via texelFetch, PBRT-style Point / Bilinear /
+    Trilinear filters, EWA elliptical Gaussian anisotropic filtering
+    (maxAnisotropy 8, exp(-2 r^2) - exp(-2) weights, implicit ellipse
+    coefficients), Repeat / Clamp / Black wrap modes, scale / invert
+    evaluation, PBRT forward-difference bump mapping on the floor tiles
+    (height sampled as a FloatTexture, perturbed dpdu/dpdv normals, cavity
+    darkening and roughness modulation), footprint debug heat-map, analytic
+    tiled floor / image-mapped orb / framed panel studio scene, GGX shading and
+    HUD are original runtime implementations in this project. No external
+    models, textures or book code/assets are included. Dedicated to the public
+    domain under CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/).
+    The topics follow the publicly described techniques in "Physically Based
+    Rendering: From Theory to Implementation", Chapter 10.4 and 10.5.4.
+
+15. PBRT Chapter 10.5.4 bump-mapped multi-tier floor hall (original work)
+    Files: projects/bump_floor/src/App.cpp
+           shaders/bump_floor_scene.glsl
+           shaders/scene.frag (MATERIAL_PBR_BUMPFLOOR_SCENE branch)
+    The two 2048x2048 CPU procedural atlases (colour panels: rosette,
+    checker marble, border molding, dark slate mosaic; auxiliary panels:
+    height, cavity, roughness, metallic), analytic infinite plaza floor,
+    inlaid border ring, three oriented tiled platforms, per-face tangent
+    bump mapping, soft box shadows, contact AO, metallic GGX shading, orbit
+    camera controls, Lit/Height/Normal views, supersampling and HUD are
+    original runtime implementations in this project. No external models,
+    textures or book code/assets are included. Dedicated to the public
+    domain under CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/).
+    The bump-mapping techniques follow the publicly described material in
+    "Physically Based Rendering: From Theory to Implementation", Chapter 10.5.4.
+
+16. PBRT Chapter 11.1 volume scattering processes demo (original work)
+    Files: projects/dragon_fog/src/App.cpp
+           shaders/dragon_fog_scene.glsl
+           shaders/scene.frag (MATERIAL_PBR_DRAGONFOG_SCENE /
+                               MATERIAL_PBR_DRAGONFOG_FOG branches)
+           tools/import_xyzrgb_dragon.py
+           tools/build_dragon_sdf.py
+           tools/build_dragon_fog_sky.py
+           assets/dragon_fog/dragon_sdf.v3d
+           assets/dragon_fog/gallery_sky.png
+    The 128x68x96 R8 signed-distance dragon volume (derived offline from the
+    converted Y-up Stanford xyzrgb_dragon.obj mesh by tools/build_dragon_sdf.py),
+    the procedurally generated dark-gallery equirect backdrop, analytic plinth
+    and 0.60 m black/ivory checkerboard marble floor, visual-hull-free SDF soft
+    volumetric shadows, SDF
+    self-shadowing and ambient occlusion, Beer-Lambert camera and light
+    transmittance, height falloff + drifting two-octave fog wisps, two-lobe
+    Henyey-Greenstein single scattering, multiple-scattering fill
+    approximation, procedural patina, GGX dragon materials (gilded bronze,
+    porcelain, jade), orbit camera, spotlight controls and Final /
+    Scatter-only / Fog-off views, supersampling and HUD are original
+    implementations in this project. Dedicated to the public domain under
+    CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). The
+    volume-scattering topics follow the publicly described material in
+    "Physically Based Rendering: From Theory to Implementation", Chapter 11.1.
+    The dragon mesh is the attributed Stanford scan listed in item 17; no
+    other external models, textures or book code/assets are included.
+
+17. Stanford Dragon scan asset (xyzrgb_dragon.obj, converted for dragon_fog)
+    Files: assets/xyzrgb_dragon/xyzrgb_dragon.model (DRG1, derived)
+           assets/xyzrgb_dragon/ATTRIBUTION.md
+           assets/dragon_fog/dragon_sdf.v3d (derived SDF volume, CC0)
+    Derived from the user-supplied classic Stanford Dragon scan file
+    "xyzrgb_dragon.obj" (125,066 vertices / 249,882 triangles):
+      Original source: Stanford 3D Scanning Repository, Stanford University
+      Computer Graphics Laboratory,
+      http://graphics.stanford.edu/data/3Dscanrep/
+      Citation: Brian Curless and Marc Levoy, "A Volumetric Method for
+      Building Complex Models from Range Images", SIGGRAPH 1996.
+      Usage terms: Stanford 3D Scanning Repository model usage terms /
+      Stanford Graphics Library license. See assets/xyzrgb_dragon/ATTRIBUTION.md.
+    Converted offline by tools/import_xyzrgb_dragon.py: 123 unreferenced
+    vertices removed (124,943 used vertices), kept in the scan's native Y-up
+    orientation (four-legged standing pose), uniformly scaled to 2.20 m length,
+    centred on XZ with base at y = 0 (bounds x +/-1.10, y 0..0.988, z +/-0.732),
+    smooth area-weighted vertex normals computed (no UV/colour data in the OBJ;
+    dragon_fog uses procedural patina). Not affiliated with or endorsed by
+    Stanford University or the PBRT authors.
+
+18. Stanford Dragon / DragonAttenuation assets (stanford_dragon project)
+    Files: assets/stanford_dragon/dragon.model (DRG1, derived)
+           assets/stanford_dragon/dragon_base.png (derived)
+           assets/stanford_dragon/dragon_aux.png
+           assets/stanford_dragon/stage_*.png, shadow_blob.png (procedural)
+    Derived from the Khronos glTF Sample Assets "DragonAttenuation" sample:
+      Source: https://github.com/KhronosGroup/glTF-Sample-Assets
+              (Models/DragonAttenuation)
+      Original 3D scan: Stanford 3D Scanning Repository, Stanford Graphics
+      Laboratory, http://graphics.stanford.edu/data/3Dscanrep/
+      Model assets license (per the Khronos sample LICENSE.md): Stanford
+      Graphics Library license + Creative Commons Zero v1.0 Universal
+      (CC0-1.0); metadocumentation CC BY 4.0.
+      https://github.com/KhronosGroup/glTF-Sample-Assets/blob/main/LICENSES/LicenseRef-Stanford-Graphics.txt
+    Converted offline by tools/import_stanford_dragon.py (DRG1 mesh, thickness
+    alpha, surface texture) and used by the stanford_dragon project. See
+    assets/stanford_dragon/ATTRIBUTION.md. Not affiliated with or endorsed by
+    Stanford University or the PBRT authors.
+
 The cloud sky backdrop and volumetric scattering code in shaders/cloud.frag are
 original to this project; the cloud density data is the adapted WDAS data set
 listed above. Full attribution is available in

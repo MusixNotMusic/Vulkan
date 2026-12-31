@@ -14,12 +14,17 @@
 | DSDF 玻璃杯 `glass_cup` | [`projects/glass_cup/README.md`](../projects/glass_cup/README.md) |
 | BVH 实时光追展厅 `bvh_scene` | [`projects/bvh_scene/README.md`](../projects/bvh_scene/README.md) |
 | PBR 第 8 章采样对比 `pbr_sampling` | [`projects/pbr_sampling/README.md`](../projects/pbr_sampling/README.md) |
+| PBRT 第 10 章射线微分 `ray_differentials` | [`projects/ray_differentials/README.md`](../projects/ray_differentials/README.md) |
+| PBRT 第 10 章纹理坐标生成 `texture_mapping` | [`projects/texture_mapping/README.md`](../projects/texture_mapping/README.md) |
+| PBRT 第 10.4 节图像纹理 `image_texture` | [`projects/image_texture/README.md`](../projects/image_texture/README.md) |
+| PBRT 第 10.5.4 节 Bump 地砖大厅 `bump_floor` | [`projects/bump_floor/README.md`](../projects/bump_floor/README.md) |
+| PBRT 第 11.1 节体积散射 `dragon_fog` | [`projects/dragon_fog/README.md`](../projects/dragon_fog/README.md) |
 | 鲸鱼女孩 PBR `whale_girl` | [`projects/whale_girl/README.md`](../projects/whale_girl/README.md) |
 
 ## 多项目架构
 
 - 共享 `engine_core` 静态库（窗口、Vulkan、纹理、文字、渲染、热重载）、`shaders/` 与 `assets/`。
-- 场景项目编译为独立 DLL（`solar_system.dll`、`scene_template.dll`、`volumetric_clouds.dll`、`rdr2_clouds.dll`、`rdr2_clouds_v2.dll`、`whale_girl.dll`、`stanford_dragon.dll`、`water_pool.dll`、`glass_cup.dll`、`bvh_scene.dll`、`pbr_sampling.dll`），由统一 runner（`VulkanFramework.exe --project <id>`）选择并热重载。
+- 场景项目编译为独立 DLL（`solar_system.dll`、`scene_template.dll`、`volumetric_clouds.dll`、`rdr2_clouds.dll`、`rdr2_clouds_v2.dll`、`whale_girl.dll`、`stanford_dragon.dll`、`water_pool.dll`、`glass_cup.dll`、`bvh_scene.dll`、`pbr_sampling.dll`、`ray_differentials.dll`、`texture_mapping.dll`、`image_texture.dll`、`bump_floor.dll`、`dragon_fog.dll`），由统一 runner（`VulkanFramework.exe --project <id>`）选择并热重载。
 - 引擎同时支持通过 `EngineOptions::builtinApp` / `fw::AppEntryPoints` 将场景代码直接链接进独立 exe（不走 DLL 与热重载）。
 - 新项目只需增加源码、`CMakeLists.txt` 和 `projects/projects.manifest` 条目，不需要改引擎。
 - Debug 默认启用 Khronos validation。
@@ -45,6 +50,11 @@ VulkanFramework.exe --project water_pool
 VulkanFramework.exe --project glass_cup
 VulkanFramework.exe --project bvh_scene
 VulkanFramework.exe --project pbr_sampling
+VulkanFramework.exe --project ray_differentials
+VulkanFramework.exe --project texture_mapping
+VulkanFramework.exe --project image_texture
+VulkanFramework.exe --project bump_floor
+VulkanFramework.exe --project dragon_fog
 ```
 
 场景项目注册在 `projects/projects.manifest`：
@@ -61,6 +71,11 @@ water_pool|Water Pool BRDF/BTDF/BSSRDF PBR
 glass_cup|DSDF Glass Cup (Dirac Delta BRDF/BTDF)
 bvh_scene|BVH Ray-Traced Gallery (Lights / Multi-Object)
 pbr_sampling|PBR Sampling (Chapter 8)
+ray_differentials|Ray Differentials (PBRT Ch.10)
+texture_mapping|Texture Mapping (PBRT Ch.10)
+image_texture|Image Texture (PBRT Ch.10.4)
+bump_floor|Bump Floor (PBRT Ch.10.5.4)
+dragon_fog|Dragon Fog (PBRT Ch.11 Volumetric)
 ```
 
 第一项是默认项目。项目 DLL 与 runner 放在同一目录，通过 `--project <id>` 加载；也可以 `--app <path>` 直接指定 DLL。
@@ -162,6 +177,12 @@ build/debug/bin/stanford_dragon.dll
 build/debug/bin/water_pool.dll
 build/debug/bin/glass_cup.dll
 build/debug/bin/bvh_scene.dll
+build/debug/bin/pbr_sampling.dll
+build/debug/bin/ray_differentials.dll
+build/debug/bin/texture_mapping.dll
+build/debug/bin/image_texture.dll
+build/debug/bin/bump_floor.dll
+build/debug/bin/dragon_fog.dll
 build/debug/bin/shaders/
 build/debug/bin/assets/textures/
 build/debug/bin/shader_cache/
@@ -228,6 +249,8 @@ cmake --build build/vs --config Debug
 
 **斯坦福龙** — 模型与贴图来自 Khronos glTF Sample Assets `DragonAttenuation`（Stanford Graphics Library 模型许可 + CC0-1.0；元数据 CC BY 4.0），由 `tools/import_stanford_dragon.py` 离线转换；舞台资源为程序化 CC0。详见 `assets/stanford_dragon/ATTRIBUTION.md`。
 
+**dragon_fog 的经典 Stanford 龙扫描** — 用户提供的 `xyzrgb_dragon.obj`（原始模型：Stanford 3D Scanning Repository，Stanford University Computer Graphics Laboratory，<http://graphics.stanford.edu/data/3Dscanrep/>；引用 Curless & Levoy, SIGGRAPH 1996）由 `tools/import_xyzrgb_dragon.py` 离线转换为 `assets/xyzrgb_dragon/xyzrgb_dragon.model`（移除 123 个未引用顶点、保持原始 Y-up、缩放至 2.20 m、面积加权平滑法线）；`assets/dragon_fog/dragon_sdf.v3d` 由 `tools/build_dragon_sdf.py` 从该模型派生（CC0），`gallery_sky.png` 由 `tools/build_dragon_fog_sky.py` 生成（CC0）。详见 `assets/xyzrgb_dragon/ATTRIBUTION.md` 与 `assets/dragon_fog/ATTRIBUTION.md`。
+
 **泳池水体** — `assets/water_pool/` 下全部纹理由 `tools/generate_water_pool_assets.py` 程序化生成，CC0-1.0；无第三方模型、贴图或游戏素材。详见 `assets/water_pool/ATTRIBUTION.md`。
 
 **玻璃杯 DSDF** — `assets/glass_cup/` 下 `studio_env.png`、`table_wood.png` 由 `tools/generate_glass_cup_assets.py` 程序化生成，CC0；DSDF 多界面光线追踪器、解析玻璃杯/水体/胡桃木桌、白墙/单窗/棋盘瓷砖/窗外庭院为 `shaders/scene.frag` 与 `projects/glass_cup/src/App.cpp` 的原创实现。详见 `assets/glass_cup/ATTRIBUTION.md`。
@@ -280,13 +303,23 @@ micromamba run -p build/vdb_env python tools\convert_disney_cloud.py  # 需要 O
 │  ├─ glass_cup/             # DSDF 玻璃杯：狄拉克δ反射/折射 + 多界面路径 + 色散/吸收场景 DLL
 │  ├─ bvh_scene/             # BVH 实时光线追踪展厅：运行时 SAH BVH + 可切换 DDA/Octree/VDB/SDF 对比加速结构 + 多物体/多光源 + 反射/折射/软阴影场景 DLL
 │  ├─ pbr_sampling/          # PBR Book 第 8 章单场景采样对比：4×2 网格 / 单图查看 Uniform、Stratified、Halton、Sobol、Hammersley、Cosine、NEE、MIS 八种策略
+│  ├─ ray_differentials/     # PBRT 第 10 章镜面反射与透射射线微分：纹理画廊 + 镜面铬球/电介质玻璃球，ON/OFF/Debug/EWA 对比
+│  ├─ texture_mapping/       # PBRT 第 10 章纹理坐标生成：UVMapping / PlanarMapping / SphericalMapping / CylindricalMapping 四个独立场景
+│  ├─ image_texture/         # PBRT 第 10.4 节图像纹理：Point / Bilinear / Trilinear / EWA 8× 过滤 + wrap/scale/invert + Footprint Debug + Bump 地砖
+│  ├─ bump_floor/            # PBRT 第 10.5.4 节 Bump Mapping 多层地砖大厅：三层平台 + 环带 + 板岩广场、可 360° 环绕相机、柔和阴影、光照/高度/法线视图
+│  ├─ dragon_fog/            # PBRT 第 11.1 节体积散射：斯坦福龙 xyzrgb（用户 OBJ 转换）+ 雕花石台 + 聚光灯穿雾（Beer–Lambert 透射、双叶 HG 单次散射、3D SDF 体积软阴影、三材质与三视图）
 │  └─ whale_girl/            # 鲸鱼女孩 PBR 棋盘舞台 + 动画骨架场景 DLL
 ├─ cmake/
 │  ├─ ProjectHelpers.cmake   # fw_add_scene_project / fw_stage_runtime
 │  └─ ProjectRegistry.h.in   # 生成项目注册头文件
 ├─ shaders/
-│  ├─ scene.vert / scene.frag    # 行星、环、轨道、光照、阴影、ACES；GGX PBR + 法线贴图 + 云密度/云海雾气融合；ABI v7 透射材质 BRDF+BTDF（折射/色散/Beer-Lambert 厚度衰减/棚拍环境与地面追踪）；MATERIAL_PBR_WATER_POOL 水体 PBR+BSSRDF；MATERIAL_PBR_GLASS_DSDF 玻璃杯 DSDF；MATERIAL_PBR_BVH_SCENE BVH 实时光线追踪展厅（`-DBVH_ACCEL_VARIANT=N` 同时编译 `scene_accel1..4.frag` 特化管线：DDA / Octree / VDB / SDF）；MATERIAL_PBR_SAMPLING_SCENE 引入 PBR 第 8 章单场景多采样策略对比
-│  ├─ sampling_scene.glsl        # PBR Book Ch.8 单场景采样对比路径追踪器（被 scene.frag include：解析 Cornell 房间/面光源/双球、PCG 哈希、分层、Halton/Sobol/Hammersley、余弦/高光瓣、NEE、MIS）
+│  ├─ scene.vert / scene.frag    # 行星、环、轨道、光照、阴影、ACES；GGX PBR + 法线贴图 + 云密度/云海雾气融合；ABI v7 透射材质 BRDF+BTDF（折射/色散/Beer-Lambert 厚度衰减/棚拍环境与地面追踪）；MATERIAL_PBR_WATER_POOL 水体 PBR+BSSRDF；MATERIAL_PBR_GLASS_DSDF 玻璃杯 DSDF；MATERIAL_PBR_BVH_SCENE BVH 实时光线追踪展厅（`-DBVH_ACCEL_VARIANT=N` 同时编译 `scene_accel1..4.frag` 特化管线：DDA / Octree / VDB / SDF）；MATERIAL_PBR_SAMPLING_SCENE 引入 PBR 第 8 章单场景多采样策略对比；MATERIAL_PBR_TEXMAPPING_SCENE 引入纹理坐标生成四场景；MATERIAL_PBR_IMAGETEX_SCENE 引入 PBRT 10.4 图像纹理过滤；MATERIAL_PBR_BUMPFLOOR_SCENE 引入 PBRT 10.5.4 多层 Bump 地砖大厅；MATERIAL_PBR_DRAGONFOG_SCENE / MATERIAL_PBR_DRAGONFOG_FOG 引入 PBRT 11.1 聚光灯穿雾体积散射场景
+│  ├─ sampling_scene.glsl        # PBR Book Ch.8 单场景采样对比路径追踪器（被 scene.frag include：解析检查棋盘画廊/面光源/哑光+金色光泽+镜面三球、PCG 哈希、分层、Halton/Sobol/Hammersley、余弦/高光瓣、NEE、MIS）
+│  ├─ raydiff_scene.glsl         # PBRT Ch.10 射线微分：解析纹理画廊、镜面反射/玻璃透射微分传递、textureGrad mip 足迹、On/Off/Footprint Debug/EWA 各向异性筛选
+│  ├─ texmapping_scene.glsl      # PBRT Ch.10 纹理坐标生成：UVMapping 六面瓷砖立方体 / PlanarMapping SDF 青花瓷瓶 / SphericalMapping 胡桃木纹球 / CylindricalMapping 八角摩卡壶（拉丝钢 + 手柄/壶嘴/黄铜阀）+ PBR、2×2 超采样与 textureGrad 足迹过滤
+│  ├─ image_texture_scene.glsl   # PBRT Ch.10.4 图像纹理：texelFetch 访问 11 级 RGBA mip 链（RGB 颜色 + Alpha 高度），Point / Bilinear / Trilinear / EWA 8× 椭圆高斯过滤、Repeat/Clamp/Black wrap、scale/invert、Ch.10.5.4 前向差分 Bump Mapping 地砖、Footprint Debug 与透视地面/图像球/画框场景
+│  ├─ bump_floor_scene.glsl      # PBRT Ch.10.5.4 Bump Mapping 多层地砖大厅：双图集（颜色 + R高度/G缝隙/B粗糙度/A金属度）、三层旋转 OBB 平台 + 环带 + 板岩广场、前向差分法线、4-tap 软阴影、金属度 PBR、光照/高度/法线视图与 2×2 超采样
+│  ├─ dragon_fog_scene.glsl      # PBRT Ch.11.1 体积散射：128×68×96 R8 SDF 体积软阴影/自阴影/AO 与相机命中、高度 + 2 层噪声雾密度、双叶 Henyey–Greenstein 相函数、48 步抖动体积光线步进、Beer–Lambert 相机/灯光透射、龙/圆台/黑白棋盘格大理石地面 GGX PBR、三材质与 Final/Scatter/Fog-off 视图
 │  ├─ sky.vert / sky.frag        # 星空/天空纹理 + 太阳辉光 + 可调 skyTint 色调
 │  ├─ cloud.frag                 # WDAS 体积云：3D 纹理采样、Beer-Lambert、HG 相位、太阳步进、深蓝天空背景
 │  ├─ rdr2_clouds.frag           # RDR2 风格程序化体积云 + 物理大气（动态天气图 + 云型高度梯度 + 3D 噪声 + 球壳云层 + 棋盘地面 + 物理 LUT 空气透视 + 透射率/天空视图/多次散射 LUT）
@@ -301,7 +334,9 @@ micromamba run -p build/vdb_env python tools\convert_disney_cloud.py  # 需要 O
 ├─ assets/disney_cloud/      # WDAS 云密度三维纹理（.r8v）+ ATTRIBUTION.md
 ├─ assets/rdr2_clouds/       # 程序化云与大气资源：shape_noise.v4d、detail_noise.v4d、atmosphere_lut.h2d、weather.png / weather_preview.jpg 静态参考基线
 ├─ assets/whale_girl/        # 鲸鱼女孩蒙皮模型 fish2.model + PBR 贴图对 + 棋盘/天空/阴影程序化资源 + ATTRIBUTION.md
-├─ assets/stanford_dragon/   # 斯坦福龙 dragon.model (DRG1) + 厚度贴图/表面贴图 + 棋盘/天空/阴影程序化资源 + ATTRIBUTION.md
+├─ assets/stanford_dragon/   # 斯坦福龙 DragonAttenuation（stanford_dragon 项目用）：dragon.model (DRG1) + 厚度/表面贴图 + 舞台资源 + ATTRIBUTION.md
+├─ assets/xyzrgb_dragon/     # 用户提供的 xyzrgb_dragon.obj 转换的 DRG1 模型（dragon_fog 项目用，124,943 顶点 / 249,882 三角形）+ ATTRIBUTION.md
+├─ assets/dragon_fog/        # 128×68×96 R8 有符号距离场 dragon_sdf.v3d（由 Y-up xyzrgb 龙派生）+ 1024×512 画廊背景 gallery_sky.png + ATTRIBUTION.md
 ├─ assets/water_pool/        # 泳池石材甲板贴图 + equirect 户外天空程序化资源 + ATTRIBUTION.md
 ├─ assets/glass_cup/         # 玻璃杯 DSDF 场景：环境反射 equirect 贴图 + 胡桃木纹贴图（程序化 CC0）+ ATTRIBUTION.md
 ├─ tools/
@@ -314,6 +349,9 @@ micromamba run -p build/vdb_env python tools\convert_disney_cloud.py  # 需要 O
 │  ├─ pack_whale_girl_textures.py   # Tripo/FISH2 PBR 贴图 → base/aux 打包
 │  ├─ generate_whale_girl_backdrop.py # 棋盘底/法线/接触阴影/渐变天空 → PNG
 │  ├─ import_stanford_dragon.py       # Khronos DragonAttenuation GLB → DRG1 模型 + 厚度贴图/舞台资源
+│  ├─ import_xyzrgb_dragon.py         # 用户提供 xyzrgb_dragon.obj → DRG1（保持原始 Y-up、移除未引用顶点、缩放居中、面积加权平滑法线）
+│  ├─ build_dragon_sdf.py            # xyzrgb_dragon.model → 128×68×96 R8 SDF 体积 dragon_sdf.v3d（numpy/scipy/Pillow）
+│  ├─ build_dragon_fog_sky.py        # 暗色画廊 equirect 背景 gallery_sky.png（numpy/Pillow）
 │  ├─ generate_water_pool_assets.py   # 泳池石材甲板贴图 + equirect 户外天空 → PNG
 │  ├─ generate_glass_cup_assets.py    # 玻璃杯场景 equirect 环境反射贴图 + 胡桃木纹贴图 → PNG
 │  ├─ generate_rdr2_cloud_assets.py   # 128³ Perlin-Worley 形状 + 64³ Worley 细节 → v4d（并生成静态天气图参考 weather.png）
@@ -340,7 +378,7 @@ fw::FrameOutput {
     lightPosition, lightIntensity, lightColor;
     ambientColor, exposure;
     skyTextureId;
-    volumeAuxTextureId;   // 可选第二张 3D 体积（云启用时绑定到 scene-set binding 1，rdr2_clouds 的 Worley 细节噪声）
+    volumeAuxTextureId;   // 可选第二张 3D 体积（有效时始终绑定到 scene-set binding 1：dragon_fog 的龙 SDF、rdr2_clouds 的 Worley 细节噪声；云关闭时也生效）
     weatherTextureId;     // ABI v5: 动态 2D 天气图 textureId（RGBA8 repeat + mip 链，绑定 scene-set binding 4；0 回退白图）
     CloudSettings cloud;  // 体积云：enabled / variant(0=WDAS cloud.frag, 1=RDR2 rdr2_clouds.frag) / halfRes(RDR2 半分辨率+双三次合成) / coverage / density / base-topAltitude / wind / noiseScale / detail / silver / steps / lightSteps / atmosphereLutTextureId(物理大气 LUT 图集)
     pbrSkyAmbient, pbrGroundAmbient;          // ABI v4: PBR 半球环境光（天空/地面反弹）
@@ -354,7 +392,7 @@ fw::FrameOutput {
 ```
 
 - 所有矩阵列主序，直接匹配 GLSL。
-- 每个 `MeshDraw`：顶点/索引、`model`、纹理 id、材质 flags、base color、specular/emissive/roughness、metallic（ABI v4，PBR 金属度倍率；`MATERIAL_PBR_BVH_SCENE` 下复用为加速结构选择 0..4，Renderer 据此切换 `scene_accel1..4.frag` 编译期特化管线；`MATERIAL_PBR_SAMPLING_SCENE` 下 `baseColor.a` = SPP，`specular` = 0 总览 / 1..6 单独策略，`roughness` = 采样 seed）、阴影球（center + radius）。
+- 每个 `MeshDraw`：顶点/索引、`model`、纹理 id、材质 flags、base color、specular/emissive/roughness、metallic（ABI v4，PBR 金属度倍率；`MATERIAL_PBR_BVH_SCENE` 下复用为加速结构选择 0..4，Renderer 据此切换 `scene_accel1..4.frag` 编译期特化管线；`MATERIAL_PBR_SAMPLING_SCENE` 下 `baseColor.a` = SPP，`specular` = 0 总览 / 1..8 单独策略，`roughness` = 采样 seed；`MATERIAL_PBR_RAYDIFF_SCENE` 下 `textureId` = 512×512 图案动态纹理，`specular` = 0 射线微分 ON / 1 OFF（LOD 0）/ 2 Footprint Debug / 3 各向异性筛选函数 rdFilteredTexture；`MATERIAL_PBR_TEXMAPPING_SCENE` 下 `textureId` = 2048×2048 动态材质图集（上半 2048×1024 胡桃木纹、左下 1024×1024 青花瓷图案、右下 1024×336 拉丝钢 + 3×2 六块 320×320 瓷砖），`specular` = 0 UVMapping（瓷砖立方体）/ 1 PlanarMapping（青花瓷瓶）/ 2 SphericalMapping（胡桃木球）/ 3 CylindricalMapping（摩卡壶）；`MATERIAL_PBR_IMAGETEX_SCENE` 下 `textureId` = 1024×1024 装饰瓷砖图像纹理（11 级 mip），`specular` = 0 2×2 对比网格 / 1 Point / 2 Bilinear / 3 Trilinear / 4 EWA 8× / 5 Footprint Debug，`roughness` = wrap（0 Repeat / 1 Clamp / 2 Black），`metallic` = scale，`emissive` = invert 标志；`MATERIAL_PBR_BUMPFLOOR_SCENE` 下 `textureId` = 2048×2048 颜色图集（经 `attachAuxTexture` 绑定 2048×2048 辅助数据图集到 `uAuxTexture`，R 高度 / G 缝隙遮蔽 / B 粗糙度 / A 金属度），`specular` = 视图 0 光照 / 1 Height / 2 Normal，`roughness` = Bump 开关；`MATERIAL_PBR_DRAGONFOG_SCENE` 下 `textureId` = 龙反照率贴图（`specular` = 0 龙 / 1 地面 / 2 圆台，`roughness` = 龙材质 0 青铜 / 1 象牙瓷 / 2 青玉，`metallic` = 视图 0 Final / 1 Scatter only / 2 Fog off，`transmission` = 雾密度倍率）；`MATERIAL_PBR_DRAGONFOG_FOG` 全屏加法 quad 下 `specular` = 视图，`roughness` = 雾密度倍率，`emissive` = 双叶 HG 后向瓣 g，`transmission` = 体积步数；聚光灯位置 = `lightPosition.xyz`、颜色 = `lightColor`、辐射强度 = `cloudMistStrength`（scene.pbrFog.z））、阴影球（center + radius）。
 - 顶点布局：`position + normal + color + uv`（44 bytes）。
 - 每帧最多 64 个 mesh、32 个世界标签、12 行 HUD、16 个阴影球。
 - 轨道用程序生成的扁平 ribbon 三角形（512 段），避免线段宽度限制。
@@ -387,7 +425,7 @@ fw::FrameOutput {
 - `TEXTURE_VOLUME` 支持两种体素头：`V3D1` + 紧致 R8 体素（x 最快、y、z）→ `VK_IMAGE_TYPE_3D`/`R8_UNORM`（WDAS 云密度）；`V4D1` + 紧致 RGBA8 体素 → `VK_IMAGE_TYPE_3D`/`R8G8B8A8_UNORM`（RDR2 形状 128³ 与细节 64³ 噪声）。校验尺寸后 CPU 生成盒式滤波 mip 链（按通道数逐通道降采样）并逐级上传；未加 `TEXTURE_CLAMP` 时使用 repeat 采样器，平铺 3D 噪声无缝循环。`cloud.frag` / `rdr2_clouds.frag` 用 `sampler3D` + `textureLod` 按距离选 mip 采样。
 - 原始 RGBA16F 2D 纹理（`H2D1` 头：magic + uint32 宽高 + 紧致 half float RGBA 行，row 0 = v=0）由 `TextureCache::loadRgba16fFromFile` 识别并上传为 `VK_FORMAT_R16G16B16A16_SFLOAT`（`TEXTURE_CLAMP` 线性采样），用于 RDR2 物理大气的静态透射率/多次散射 LUT 图集 `atmosphere_lut.h2d`。
 - 文字纹理单独生成 alpha 掩膜（RGB 白色），线性采样 + clamp。
-- ABI v4：TextureCache 的 set 1 描述符集扩展为两个采样绑定（binding 0 基础贴图，binding 1 默认白图）。`EngineApi::attachAuxTexture` 把辅助贴图写入基础贴图的 binding 1，`MATERIAL_PBR` 用同一套管线布局同时采样 base（sRGB 反照率 + 粗糙度 alpha）与 aux（法线 + 金属度 alpha）；同时创建一个 1×1×1 空体积纹理，在未启用云时绑定到 scene-set binding 1，保证描述符类型匹配。
+- ABI v4：TextureCache 的 set 1 描述符集扩展为两个采样绑定（binding 0 基础贴图，binding 1 默认白图）。`EngineApi::attachAuxTexture` 把辅助贴图写入基础贴图的 binding 1，`MATERIAL_PBR` 用同一套管线布局同时采样 base（sRGB 反照率 + 粗糙度 alpha）与 aux（法线 + 金属度 alpha）；同时创建一个 1×1×1 空体积纹理；`FrameOutput::volumeAuxTextureId` 非 0 时无论云是否启用都绑定到 scene-set binding 1（`dragon_fog` 的龙 SDF、`rdr2_clouds` 的细节噪声），否则回退该空体积，保证描述符类型匹配。
 - scene-set 描述符布局扩展为 5 个绑定：binding 0 Scene UBO、binding 1 3D 体积、binding 2 动态 Sky-View LUT（192×108 RGBA16F，`Renderer` 内部资源，默认白图回退）、binding 3 静态大气 LUT 图集（`CloudSettings::atmosphereLutTextureId`，初值 0 回退白图）、binding 4 动态 2D 天气图（ABI v5 新增；`FrameOutput::weatherTextureId`，每帧由 `bindSceneLuts()` 更新，初值 0 回退白图）；合成描述符集复用该布局并把未用绑定初始化为白图。`sky_view_lut.frag` 仅使用 binding 0 与 binding 3。
 - 动态 2D 纹理（ABI v5）：`TextureCache::createDynamicTexture2D` 创建 `RGBA8_UNORM` 2D 图像（mip 级数 = `floor(log2(max(w,h)))+1`、repeat 采样器、`TRANSFER_DST | TRANSFER_SRC | SAMPLED`）并立即把初始像素排入上传队列；`queueDynamicTextureUpdate` 拷贝像素到 host-visible staging buffer，`recordPendingUploads()` 在当前帧命令缓冲中完成 base mip 上传、`vkCmdBlitImage` mip 链生成与 `SHADER_READ_ONLY` 转换，staging buffer 按 frames-in-flight 延迟销毁。`rdr2_clouds` 用两张 128×128 纹理 ping-pong，避免读写冲突并让 `textureLod` 在远距离正确预过滤天气覆盖/云型；`bvh_scene` 用 256×256 纹理存放打包后的 BVH/图元/材质/灯光数据（基础区 texel 0..4095）与当前选中的对比加速结构数据（texel 4096..65535，240 KiB：DDA/Octree/VDB/SDF 四份 CPU 预构建区域按需合并），在切换光照预设或加速结构时整体/部分重新上传。
 - PBR 法线贴图不依赖顶点切线：`scene.frag` 用 `dFdx/dFdy` 的 cotangent frame 将切线空间法线转到世界空间；环境光由 `pbrSkyAmbient` / `pbrGroundAmbient` 半球插值 + 反射方向环境近似 + 粗糙度衰减得到。
@@ -503,7 +541,13 @@ uint32_t pbrTexture = api->attachAuxTexture(api->user, base, aux);  // 返回 ba
 | `MATERIAL_PBR_WATER_POOL` / `MATERIAL_PBR_POOL_TILES` | 泳池水体 BRDF/BTDF/BSSRDF 水面与水下瓷砖（`water_pool`） |
 | `MATERIAL_PBR_GLASS_DSDF` | 程序化 DSDF 玻璃杯室内场景（`glass_cup`）：相机前全屏 quad；`uTexture` = equirect 环境反射贴图，`uAuxTexture` = 胡桃木纹（木桌/护墙板/地板）；`baseColor.rgb/a` = 水体吸收色/水位，`specular` = 0 完整 / 1 仅 δ-BRDF / 2 仅 δ-BTDF，`transmission` = 水体散射，`ior` = 玻璃折射率，`attenuationDistance` = 水体吸收距离，`dispersion` = 色散强度 |
 | `MATERIAL_PBR_BVH_SCENE` | BVH 实时光线追踪展厅（`bvh_scene`）：相机前全屏 quad；`uTexture` = App 运行时构建并上传的 256×256 RGBA8 动态数据纹理（基础区 texel 0..4095 为 BVH 节点/图元/材质/灯光；加速区 texel 4096..65535 为当前加速结构数据）；`specular` = 渲染模式（0 完整光追当前加速结构 / 1 仅直接光+软阴影 / 2 逐图元暴力遍历对比），`baseColor.a` = 超采样数（1–4），`roughness` = 阴影质量（0 性能 1 tap 无球灯阴影 / 1 均衡 2 taps 无球灯阴影 / 2 画质 4 taps + 球灯阴影），`metallic` = 加速结构选择（0 SAH BVH / 1 DDA 均匀网格 / 2 Octree / 3 VDB 稀疏网格 / 4 SDF 球追踪），Renderer 据此选择 `scene.frag` 或 `scene_accel1..4.frag` 特化管线 |
-| `MATERIAL_PBR_SAMPLING_SCENE` | PBR Book 第 8 章单场景采样对比（`pbr_sampling`）：相机前全屏 quad（`uTexture` 仅用默认白图，不加载外部资源）；`sampling_scene.glsl` 解析追踪固定 Cornell 房间、面光源、漫反射球与金色光泽球，并把画面分成 4×2 网格（或单图）分别运行 Uniform Random / Stratified / Halton / Sobol / Hammersley / Cosine Hemisphere / Area Light NEE / MIS (Balance) 八种同预算路径追踪；`baseColor.a` = SPP（1/4/16/64），`specular` = 0 总览或 1..8 单独查看，`roughness` = 采样 seed |
+| `MATERIAL_PBR_SAMPLING_SCENE` | PBR Book 第 8 章单场景采样对比（`pbr_sampling`）：相机前全屏 quad（`uTexture` 仅用默认白图，不加载外部资源）；`sampling_scene.glsl` 解析追踪固定检查棋盘画廊（红/绿侧墙、棋盘瓷砖地面、天花板面光源、哑光陶瓷球 + 金色光泽球 + 镜面铬球），并把画面分成 4×2 网格（或单图）分别运行 Uniform Random / Stratified / Halton / Sobol / Hammersley / Cosine Hemisphere / Area Light NEE / MIS (Balance) 八种同预算路径追踪；`baseColor.a` = SPP（1/4/16/64），`specular` = 0 总览或 1..8 单独查看，`roughness` = 采样 seed |
+| `MATERIAL_PBR_RAYDIFF_SCENE` | PBRT 第 10 章镜面反射与透射射线微分（`ray_differentials`）：相机前全屏 quad；`uTexture` = 512×512 装饰瓷砖图案动态 RGBA8 纹理（带 10 级 mip，repeat 采样）；`raydiff_scene.glsl` 解析追踪纹理房间 + 天花板面光源 + 镜面铬球 + IOR 1.5 电介质玻璃球；射线微分经表面切平面、镜面反射 `dR` 公式、Snell 折射 `dT` 公式传递，ON 模式用 `textureGrad` 按 UV 足迹 mip 过滤，OFF 模式固定 `textureLod 0` 对比，Debug 模式输出 mip-LOD 热力图；`specular` = 0 ON（textureGrad）/ 1 OFF（LOD 0）/ 2 Debug / 3 EWA 各向异性筛选 |
+| `MATERIAL_PBR_TEXMAPPING_SCENE` | PBRT 第 10 章纹理坐标生成（`texture_mapping`）：相机前全屏 quad；`uTexture` = 2048×2048 动态 RGBA8 材质图集（12 级 mip，repeat 采样；上半 2048×1024 胡桃木纹、左下 1024×1024 青花瓷图案、右下 1024×336 拉丝钢 + 3×2 六块 320×320 瓷砖）；`texmapping_scene.glsl` 解析绘制共享摄影棚与圆台，按 `specular` 切换四个独立材质场景——0 UVMapping（Yaw 32° 立方体，六个面各自采样一块不同艺术瓷砖、显式 0..1 UV）/ 1 PlanarMapping（SDF 青花瓷瓶，沿 `-Z` 投影到 XY 平面：`u = 0.5 + x/1.30`、`v = 0.5 - (y-0.815)/1.30`）/ 2 SphericalMapping（胡桃木纹球体：`θ = acos(y/r)`、`φ = atan(x,z)`、`u = fract(φ/2π+0.5)`、`v = θ/π`，接缝在背面）/ 3 CylindricalMapping（八角摩卡壶：壶身/壶盖/壶嘴拉丝不锈钢 `u = fract(φ/2π+0.5)`、`v = (1.31-y)/1.16`，黑色 OBB 手柄与旋钮、深色腰圈、黄铜安全阀）；统一 GGX PBR + 解析摄影棚环境反射、相邻像素切线平面足迹 `textureGrad` 与 2×2 旋转网格超采样 |
+| `MATERIAL_PBR_IMAGETEX_SCENE` | PBRT 第 10.4 节图像纹理 + 10.5.4 Bump 地砖（`image_texture`）：相机前全屏 quad；`uTexture` = 1024×1024 装饰瓷砖图像动态 RGBA8 纹理（RGB 图案 + **Alpha 高度场**，11 级 mip）；`image_texture_scene.glsl` 解析追踪透视瓷砖地面（`scale=0.70` 重复平铺）、球面图像球 + 圆台、画框面板；用 `texelFetch` 访问 mip 链按 PBRT 10.4 实现 Width 选级 Point/Bilinear/Trilinear 与椭圆高斯 EWA（`maxAnisotropy=8`、`exp(-2r²)-exp(-2)` 权重、长短轴钳制）；地面按 PBRT 10.5.4 `BumpMap()` 对 Alpha 高度做前向差分（`du/dv = 0.5(|∂st/∂x|+|∂st/∂y|)`、`dpdu'/dpdv'` 加高度斜率×`IT_BUMP_SCALE`、`n' = normalize(cross(dpdv', dpdu'))`）并调节凹槽遮蔽与粗糙度；`specular` = 0 2×2 对比网格 / 1 Point / 2 Bilinear / 3 Trilinear / 4 EWA / 5 Footprint Debug，`roughness` = wrap（Repeat/Clamp/Black），`metallic` = scale，`emissive` = invert，`transmission` = 地砖 Bump 开关（>0.5 启用）；支持键 `W/I/B/[]/R` 与 `IMAGETEX_VIEW/WRAP/SCALE/INVERT/BUMP` 环境变量、`IMAGETEX_DUMP_HEIGHT` 导出高度图 |
+| `MATERIAL_PBR_BUMPFLOOR_SCENE` | PBRT 第 10.5.4 节 Bump Mapping 复杂多层地砖大厅（`bump_floor`）：相机前全屏 quad；`uTexture` = 2048×2048 颜色图集（2×2 四块 1024² 可平铺面板：罗盘花纹 / 棋盘大理石 / 边饰线脚 / 板岩马赛克，12 级 mip），`uAuxTexture`（`attachAuxTexture`）= 对齐的 2048×2048 数据图集（R 高度 / G 缝隙遮蔽 / B 粗糙度 / A 金属度）；`bump_floor_scene.glsl` 解析追踪无限板岩广场、4.0–5.4 m 边饰环带（带 5.4 m / 4.10 m 黄铜嵌条）与三层方形 OBB 平台（Tier1 8 m 棋盘 / Tier2 5.6 m 旋转 45° 罗盘瓷砖 / Tier3 2.8 m 单块巨型徽章，高 0.14 m/级，立面边饰线脚）；按 PBRT 10.5.4 前向差分 `dpdu'/dpdv'` 扰动着色法线（分面切向与振幅），金属度 GGX PBR + 4-tap 跨台阶软阴影 + 接触 AO + 缝隙遮蔽/粗糙度调制，2×2 旋转网格超采样；`specular` = 0 Lit / 1 Height / 2 Normal，`roughness` = Bump 开关；App 提供鼠标拖拽 360° 环绕、滚轮缩放、Space 自动旋转、`B`/`1-3`/`V`/`R` 与 `BUMPFLOOR_*` 环境变量 |
+| `MATERIAL_PBR_DRAGONFOG_SCENE` | PBRT 第 11.1 节 Volume Scattering Processes（`dragon_fog`）：不透明栅格几何 —— 249,882 三角形的斯坦福龙 `xyzrgb_dragon.obj` 转换模型（Y-up、无 UV 贴图，`textureId = 0` 白图 + 世界空间 3D 噪声程序化 patina；`uTexture` 路径仍兼容可选折痕贴图）、雕花石质圆台与 0.60 m 黑白/象牙棋盘格大理石地面（逐格脉络、勾缝、倒角、抛光高光）；`specular` = 0 龙 / 1 地面 / 2 圆台，`roughness` = 龙材质 0 鎏金青铜 / 1 象牙瓷 / 2 青玉，`metallic` = 视图 0 Final / 1 Scatter only（表面黑色剪影）/ 2 Fog off，`transmission` = 雾密度倍率；`dragon_fog_scene.glsl` 提供 GGX 金属/电介质 PBR + 象牙瓷/青玉包裹漫反射次表面近似 + 解析冷色棚拍环境、4 样本相机路径 Beer–Lambert 雾透射率、圆台/地面程序化石材与黄铜嵌环、SDF 自阴影与环境遮蔽；共享 `scene.lightPosition.xyz` 聚光灯位置、`lightColor` 颜色、`scene.pbrFog.z`（`cloudMistStrength`）辐射强度；`FrameOutput::skyTextureId` = `dragon_fog/gallery_sky.png`，`volumeAuxTextureId` = `dragon_fog/dragon_sdf.v3d`（128×68×96 R8 SDF 体积，Y-up 局部包围盒 `(-1.22,-0.06,-0.86)..(1.22,1.12,0.86)` m） |
+| `MATERIAL_PBR_DRAGONFOG_FOG` | `dragon_fog` 加法全屏体积雾 pass（`MATERIAL_TRANSPARENT | MATERIAL_ADDITIVE | MATERIAL_PBR_DRAGONFOG_FOG`）：`dragon_fog_scene.glsl` 中 `dragonfogShadeFog()` 以 48 步 IGN 抖动光线步进裁剪到雾域盒，终点为地面/圆台顶面或龙体 SDF 首个命中；逐样本累积相机透射率 `exp(-σt dt)` 与单次散射 `Tr·σs·p(cosθ,g)·Li·V·T_light dt`，其中 `σt = 0.075·densityScale·density`、单次散射反照率 0.94、双叶 HG `0.62·HG(g)+0.38·HG(+0.55)`、`V` 为 16 步 SDF 软体积阴影（1.25 m 膨胀盒 + 半影 `5.5d/t`）、灯光透射率按局部消光近似；Final 视图额外叠加 `DF_FOG_AMBIENT·(1−Tr)` 多次散射填充；`specular` = 视图，`roughness` = 雾密度倍率，`emissive` = 后向瓣 g，`transmission` = 步数；App 提供鼠标拖拽 360° 环绕、滚轮缩放、自动旋转、方向键移动聚光灯，`1/2/3`/`V` 视图、`B` 雾开关、`M` 材质、`G` 密度、`P` 相位、`[ ]` 曝光、`R` 重置与 `DRAGONFOG_*` 环境变量 |
 | `MATERIAL_OVERLAY` | 屏幕叠加：关闭深度测试/写入、alpha 混合，最后绘制（骨架叠加、HUD 面板） |
 
 标签/HUD：
@@ -576,7 +620,7 @@ out->cloudMistStrength   = 0.95f;                  // 雾气强度（<= 0 关闭
 - v4 新增：`MeshDraw::metallic`、`MATERIAL_PBR` / `MATERIAL_OVERLAY`、`FrameOutput` 的 PBR 环境光、云雾字段、`skyTint`、`volumeAuxTextureId`、`CloudSettings::variant`、`EngineApi::attachAuxTexture`、物理大气 `CloudSettings::atmosphereLutTextureId`；
 - v5 新增：`FrameOutput::weatherTextureId`（scene-set binding 4 动态 2D 天气图）与 `EngineApi::createDynamicTexture2D` / `updateDynamicTexture2D` 动态纹理上传接口；
 - v6 扩展 `CloudSettings` 时域字段（v2 时域重投影/历史累积）；
-- v7 新增 `MeshDraw` 透射字段 `transmission` / `ior` / `thicknessScale` / `attenuationDistance` / `dispersion` / `transmissionRoughness` 及材质标志 `MATERIAL_PBR_TRANSMISSIVE` / `MATERIAL_PBR_BTDF_ONLY` / `MATERIAL_PBR_BSSRDF` / `MATERIAL_PBR_WATER_POOL` / `MATERIAL_PBR_POOL_TILES` / `MATERIAL_PBR_GLASS_DSDF` / `MATERIAL_PBR_BVH_SCENE` / `MATERIAL_PBR_SAMPLING_SCENE`；`MATERIAL_PBR_BVH_SCENE` 复用 `MeshDraw::metallic` 作为加速结构选择（0..4），`MATERIAL_PBR_SAMPLING_SCENE` 复用 `specular`/`roughness`/`baseColor.a`（视图/seed/SPP），未新增结构体字段或改变布局。
+- v7 新增 `MeshDraw` 透射字段 `transmission` / `ior` / `thicknessScale` / `attenuationDistance` / `dispersion` / `transmissionRoughness` 及材质标志 `MATERIAL_PBR_TRANSMISSIVE` / `MATERIAL_PBR_BTDF_ONLY` / `MATERIAL_PBR_BSSRDF` / `MATERIAL_PBR_WATER_POOL` / `MATERIAL_PBR_POOL_TILES` / `MATERIAL_PBR_GLASS_DSDF` / `MATERIAL_PBR_BVH_SCENE` / `MATERIAL_PBR_SAMPLING_SCENE` / `MATERIAL_PBR_RAYDIFF_SCENE` / `MATERIAL_PBR_TEXMAPPING_SCENE` / `MATERIAL_PBR_IMAGETEX_SCENE` / `MATERIAL_PBR_BUMPFLOOR_SCENE` / `MATERIAL_PBR_DRAGONFOG_SCENE` / `MATERIAL_PBR_DRAGONFOG_FOG`；`MATERIAL_PBR_BVH_SCENE` 复用 `MeshDraw::metallic` 作为加速结构选择（0..4），`MATERIAL_PBR_SAMPLING_SCENE` 复用 `specular`/`roughness`/`baseColor.a`（视图/seed/SPP），`MATERIAL_PBR_RAYDIFF_SCENE` 使用 `textureId` + `specular`（ON/OFF/Debug/EWA），`MATERIAL_PBR_TEXMAPPING_SCENE` 使用 `textureId` + `specular`（UV/Planar/Spherical/Cylindrical），`MATERIAL_PBR_IMAGETEX_SCENE` 使用 `textureId` + `specular`（视图）+ `roughness`（wrap）+ `metallic`（scale）+ `emissive`（invert）+ `transmission`（Bump 开关），`MATERIAL_PBR_BUMPFLOOR_SCENE` 使用 `textureId`（颜色图集 + `attachAuxTexture` 数据图集）+ `specular`（视图）+ `roughness`（Bump 开关），`MATERIAL_PBR_DRAGONFOG_SCENE` 使用 `textureId`（龙贴图；0 为地面/圆台）+ `specular`（网格类型）+ `roughness`（龙材质）+ `metallic`（视图）+ `transmission`（雾密度），`MATERIAL_PBR_DRAGONFOG_FOG` 使用 `specular`（视图）+ `roughness`（雾密度）+ `emissive`（HG g）+ `transmission`（步数），聚光灯强度经 `cloudMistStrength` 传入 `scene.pbrFog.z`，未新增结构体字段或改变布局。
 
 修改 `AppApi.h` / `engine/` 后所有场景 DLL（以及任何链接 `engine_core` 的独立 exe）需要一起重新编译。矩阵、光照、阴影球、环参数和云参数见 `engine/include/framework/AppApi.h`。
 
@@ -622,6 +666,11 @@ VulkanFramework.exe [options]
 .\build\debug\bin\VulkanFramework.exe --project glass_cup --frames 12 --vsync off
 .\build\debug\bin\VulkanFramework.exe --project bvh_scene --frames 2 --vsync off
 .\build\debug\bin\VulkanFramework.exe --project pbr_sampling --frames 2 --vsync off
+.\build\debug\bin\VulkanFramework.exe --project ray_differentials --frames 2 --vsync off
+.\build\debug\bin\VulkanFramework.exe --project texture_mapping --frames 2 --vsync off
+.\build\debug\bin\VulkanFramework.exe --project image_texture --frames 2 --vsync off
+.\build\debug\bin\VulkanFramework.exe --project bump_floor --frames 2 --vsync off
+.\build\debug\bin\VulkanFramework.exe --project dragon_fog --frames 2 --vsync off
 ```
 
 ## 打包发布
@@ -655,6 +704,11 @@ dist/
 │  ├─ glass_cup.dll
 │  ├─ bvh_scene.dll
 │  ├─ pbr_sampling.dll
+│  ├─ ray_differentials.dll
+│  ├─ texture_mapping.dll
+│  ├─ image_texture.dll
+│  ├─ bump_floor.dll
+│  ├─ dragon_fog.dll
 │  ├─ shaders/ assets/
 │  ├─ glslc.exe vulkan-1.dll
 │  ├─ MSVCP140.dll VCRUNTIME140*.dll
@@ -673,7 +727,7 @@ dist/
 - VC++ 运行库（不需要安装 VC++ Redistributable）
 - 每个项目的 `start-<id>.cmd`、中文 README、第三方许可证说明
 
-解压后双击 `start.cmd`（默认太阳系）或 `start-scene_template.cmd` / `start-volumetric_clouds.cmd` / `start-rdr2_clouds.cmd` / `start-rdr2_clouds_v2.cmd` / `start-whale_girl.cmd` / `start-stanford_dragon.cmd` / `start-water_pool.cmd` / `start-glass_cup.cmd` / `start-bvh_scene.cmd` / `start-pbr_sampling.cmd`；目标机器仍需要支持 Vulkan 1.3 的显卡驱动。
+解压后双击 `start.cmd`（默认太阳系）或 `start-scene_template.cmd` / `start-volumetric_clouds.cmd` / `start-rdr2_clouds.cmd` / `start-rdr2_clouds_v2.cmd` / `start-whale_girl.cmd` / `start-stanford_dragon.cmd` / `start-water_pool.cmd` / `start-glass_cup.cmd` / `start-bvh_scene.cmd` / `start-pbr_sampling.cmd` / `start-ray_differentials.cmd` / `start-texture_mapping.cmd` / `start-image_texture.cmd` / `start-bump_floor.cmd` / `start-dragon_fog.cmd`；目标机器仍需要支持 Vulkan 1.3 的显卡驱动。
 
 > 发布包目录需要可写（会创建 `shader_cache/`、`hot_modules/`）。
 > 不要只拷贝 exe；整个 `VulkanSolarSystem-win64` 文件夹一起分发。
@@ -715,12 +769,17 @@ dist/
   - `VulkanFramework.exe --project glass_cup`
   - `VulkanFramework.exe --project bvh_scene`
   - `VulkanFramework.exe --project pbr_sampling`
+  - `VulkanFramework.exe --project ray_differentials`
+  - `VulkanFramework.exe --project texture_mapping`
+  - `VulkanFramework.exe --project image_texture`
+  - `VulkanFramework.exe --project bump_floor`
+  - `VulkanFramework.exe --project dragon_fog`
   - `VulkanFramework.exe --project whale_girl`
 - Shader 自动重编译（含 `.glsl` include 变化触发重编译）、编译失败回退、修复恢复。
 - 场景项目 DLL 自动构建/热切换；`scene_template` 实测热重载成功（`App module reloaded (#1)`）。
 - 窗口缩放（MSAA resources + swapchain 重建）。
 - 4× MSAA；土星环阴影、行星近景、地球/月球、轨道标签实际截图验证。
-- 体积云、RDR2 云/物理大气、RDR2 云 v2、斯坦福龙、泳池水体、DSDF 玻璃杯、BVH 实时光追展厅、PBR 第 8 章单场景采样对比与鲸鱼女孩的专项验证细节分别见各项目 README（`projects/<id>/README.md`），均包含 Debug validation 覆盖与 `--screenshot` 实际回读截图。
+- 体积云、RDR2 云/物理大气、RDR2 云 v2、斯坦福龙、泳池水体、DSDF 玻璃杯、BVH 实时光追展厅、PBR 第 8 章单场景采样对比、PBRT 第 10 章射线微分、纹理坐标生成、PBRT 10.4 图像纹理、可旋转 Bump 地砖大厅、聚光灯穿雾体积散射 Dragon Fog 与鲸鱼女孩的专项验证细节分别见各项目 README（`projects/<id>/README.md`），均包含 Debug validation 覆盖与 `--screenshot` 实际回读截图。
 - Git Bash：`./build.sh`、`./dev.sh --project scene_template --frames 60`、`./run.sh --frames 60` 均通过。
 - `dist/VulkanSolarSystem-win64.zip` 解压到独立临时目录后启动通过：
   - `start.cmd`（太阳系）
@@ -730,6 +789,11 @@ dist/
   - `start-stanford_dragon.cmd` / `start-water_pool.cmd` / `start-glass_cup.cmd`（各自 `assets/<project>/`）
   - `start-bvh_scene.cmd`（场景与 BVH 运行时程序化生成）
   - `start-pbr_sampling.cmd`（PBR Book 第 8 章单场景多采样策略对比，无外部资源）
+  - `start-ray_differentials.cmd`（PBRT 第 10 章镜面反射与透射射线微分，动态生成 512×512 图案纹理）
+  - `start-texture_mapping.cmd`（PBRT 第 10 章纹理坐标生成四场景：瓷砖立方体 / 青花瓷瓶 / 胡桃木球 / 拉丝钢摩卡壶，动态生成 2048×2048 材质图集）
+  - `start-image_texture.cmd`（PBRT 第 10.4 节图像纹理 + 10.5.4 Bump 地砖：1024×1024 装饰瓷砖图 RGB + Alpha 高度场 + 11 级 mip，Point/Bilinear/Trilinear/EWA 8× 对比、wrap/scale/invert、Footprint Debug 与 Alpha 高度前向差分 Bump Mapping）
+  - `start-bump_floor.cmd`（PBRT 第 10.5.4 节 Bump 多层地砖大厅：可 360° 拖拽旋转/滚轮缩放/自动旋转，三层平台 + 环带 + 板岩广场，双 2048² 图集高度/缝隙/粗糙度/金属度，光照/高度/法线视图）
+  - `start-dragon_fog.cmd`（PBRT 第 11.1 节体积散射：Y-up 斯坦福龙 `xyzrgb_dragon` + 雕花圆台 + 黑白棋盘格大理石地面 + 聚光灯穿雾，128×68×96 R8 SDF 体积软阴影/自阴影/AO，双叶 HG 单次散射与 Beer–Lambert 透射，Final / 仅单次散射 / 关雾视图；加载包内 `assets/xyzrgb_dragon/xyzrgb_dragon.model`、`assets/dragon_fog/dragon_sdf.v3d` 与 `gallery_sky.png`）
   - `start-whale_girl.cmd`（鲸鱼女孩 PBR 棋盘舞台，加载包内 `assets/whale_girl/`）
   - 使用包内 `glslc.exe`、app-local `vulkan-1.dll`，冒烟无错误。
 
@@ -741,10 +805,16 @@ dist/
 - Whale Girl stage backdrop (`checker_base.png`, `checker_aux.png`, `shadow_blob.png`, `studio_sky.png`): procedurally generated by `tools/generate_whale_girl_backdrop.py` — **CC0**.
 - RDR2-style cloud model: implementation inspired by the SIGGRAPH 2019 talk *Creating the Atmospheric World of Red Dead Redemption 2: A Complete and Integrated Solution* (Fabian Bauer, Rockstar Games; cloud architecture building on Horizon Zero Dawn's volumetric cloud model). No game assets are used: the runtime 2D weather map is generated live by the project's original CPU two-layer simulation (`projects/rdr2_clouds/src/WeatherSimulation.{h,cpp}`), and `assets/rdr2_clouds/` (128³ Perlin-Worley shape noise, 64³ Worley detail noise, plus a static reference weather map) is procedurally generated by `tools/generate_rdr2_cloud_assets.py` — **CC0**. Not affiliated with or endorsed by Rockstar Games or Take-Two Interactive.
 - Physical sky and atmosphere model: implementation of *A Scalable and Production Ready Sky and Atmosphere Rendering Technique* (Sébastien Hillaire, EGSR 2020 / Computer Graphics Forum 39(4)) using the paper's Earth atmospheric coefficients (Rayleigh/Mie/ozone), transmittance LUT, multiple-scattering LUT and dynamic Sky-View LUT. `assets/rdr2_clouds/atmosphere_lut.h2d` is generated by `tools/generate_atmosphere_luts.py` from those published parameters — **CC0**, no third-party data included. Not affiliated with or endorsed by Epic Games.
-- Stanford Dragon / DragonAttenuation: Khronos glTF Sample Assets (Stanford Graphics Library license + CC0-1.0 for model assets; metadocumentation CC BY 4.0), adapted by `tools/import_stanford_dragon.py`; stage assets procedurally generated (CC0); see `assets/stanford_dragon/ATTRIBUTION.md`.
+- Stanford Dragon / DragonAttenuation (`stanford_dragon` project): Khronos glTF Sample Assets (Stanford Graphics Library license + CC0-1.0 for model assets; metadocumentation CC BY 4.0), adapted by `tools/import_stanford_dragon.py`; stage assets procedurally generated (CC0); see `assets/stanford_dragon/ATTRIBUTION.md`.
+- Stanford Dragon `xyzrgb_dragon.obj` (`dragon_fog` project): classic Stanford Dragon scan from the Stanford 3D Scanning Repository, Stanford University Computer Graphics Laboratory (<http://graphics.stanford.edu/data/3Dscanrep/>; Brian Curless and Marc Levoy, *A Volumetric Method for Building Complex Models from Range Images*, SIGGRAPH 1996); user-supplied OBJ converted offline by `tools/import_xyzrgb_dragon.py` into `assets/xyzrgb_dragon/xyzrgb_dragon.model` (123 unused vertices removed, kept in its native Y-up orientation, scaled to 2.20 m, smooth normals computed); see `assets/xyzrgb_dragon/ATTRIBUTION.md`. Not affiliated with or endorsed by Stanford University.
 - Water Pool assets (`assets/water_pool/deck_base.png`, `deck_aux.png`, `pool_sky.png`): procedurally generated by `tools/generate_water_pool_assets.py` — **CC0**; see `assets/water_pool/ATTRIBUTION.md`.
 - Glass cup DSDF scene assets (`assets/glass_cup/studio_env.png`, `assets/glass_cup/table_wood.png`): procedurally generated by `tools/generate_glass_cup_assets.py` with NumPy and Pillow — **CC0**. The DSDF multi-interface ray tracer, analytic glass cup/water, three-plank walnut table, white plaster walls with white paneled wainscot/trim, black & white beveled checkerboard tile floor, single white-framed window, procedural garden view and ray-traced parallel sunlight patches / capsule shadow / caustics are original implementations in `shaders/scene.frag` and `projects/glass_cup/src/App.cpp`.
 - BVH ray-traced gallery scene (`bvh_scene`): the geometry, materials, lights, SAH BVH builder, BVH data-texture packing, GPU traversal/ray tracer and HUD are original implementations in `projects/bvh_scene/src/App.cpp` and `shaders/scene.frag` — no third-party assets; dedicated to the public domain under **CC0**.
 - PBR Book Chapter 8 sampling comparison (`pbr_sampling`): the analytic Cornell-style room, area light, spheres, RNG/low-discrepancy sequences, hemisphere/cosine/phong-lobe transformations, NEE/MIS integrators, GPU path tracer and HUD are original implementations in `projects/pbr_sampling/src/App.cpp` and `shaders/sampling_scene.glsl` — no external models or textures; dedicated to the public domain under **CC0**. Implementation follows the sampling and importance-sampling techniques described in *Physically Based Rendering: From Theory to Implementation*, Chapter 8 (no book assets or code are included).
+- PBRT Chapter 10 ray differentials demo (`ray_differentials`): the analytic texture gallery, 512×512 CPU pattern texture, mirror sphere reflection differential propagation, glass sphere Fresnel reflection / Snell refraction differential propagation, textureGrad mip filtering and footprint debug heat-map are original implementations in `projects/ray_differentials/src/App.cpp` and `shaders/raydiff_scene.glsl` — no external models or textures; dedicated to the public domain under **CC0**. Implementation follows the ray-differential propagation and texture filtering techniques described in *Physically Based Rendering: From Theory to Implementation*, Chapter 10 (no book assets or code are included).
+- PBRT Chapter 10 texture coordinate generation demo (`texture_mapping`): the analytic studio/pedestal, 2048×2048 CPU procedural atlas (walnut wood grain, blue-and-white porcelain medallion, brushed stainless steel, six art-deco ceramic tiles), six-tile explicit-UV ceramic cube, SDF porcelain vase with planar projection, walnut wood sphere with spherical mapping, octagonal moka pot (frustums, OBB handle, prism spout, brass safety valve, cylindrical brushed-steel mapping), GGX PBR with analytic studio environment, neighbor-pixel UV footprint `textureGrad` filtering, 2×2 supersampling and HUD are original implementations in `projects/texture_mapping/src/App.cpp` and `shaders/texmapping_scene.glsl` — no external models or textures; dedicated to the public domain under **CC0**. Implementation follows the texture coordinate generation techniques described in *Physically Based Rendering: From Theory to Implementation*, Chapter 10 (no book assets or code are included).
+- PBRT Chapter 10.4 image texture + 10.5.4 bump mapping demo (`image_texture`): the 1024×1024 CPU ornamental-tile image with aligned alpha height field, 11-level RGBA mip evaluation, Point / Bilinear / Trilinear filters, EWA elliptical Gaussian filtering with maxAnisotropy 8, Repeat / Clamp / Black wrap modes, scale / invert evaluation, PBRT forward-difference bump mapping on the floor tiles (height FloatTexture sampling, perturbed dpdu/dpdv normals, cavity darkening and roughness modulation), footprint debug heat-map, analytic floor/orb/framed-panel studio scene, GGX shading and HUD are original implementations in `projects/image_texture/src/App.cpp` and `shaders/image_texture_scene.glsl` — no external models or textures; dedicated to the public domain under **CC0**. Implementation follows the image-texture, MIP-map filtering and bump-mapping techniques described in *Physically Based Rendering: From Theory to Implementation*, Chapter 10.4 and 10.5.4 (no book assets or code are included).
+- PBRT Chapter 10.5.4 bump-mapped multi-tier floor hall (`bump_floor`): the two 2048×2048 CPU procedural atlases (colour: rosette / marble checker / border molding / slate mosaic; aux: height / cavity / roughness / metallic), analytic infinite plaza + border ring + three oriented tiled platforms, per-face tangent frames, forward-difference bump mapping, 4-tap soft box shadows, contact AO, metallic GGX shading, orbit camera (drag / wheel / auto-rotate), Lit/Height/Normal views, 2×2 supersampling and HUD are original implementations in `projects/bump_floor/src/App.cpp` and `shaders/bump_floor_scene.glsl` — no external models or textures; dedicated to the public domain under **CC0**. Implementation follows the bump-mapping techniques described in *Physically Based Rendering: From Theory to Implementation*, Chapter 10.5.4 (no book assets or code are included).
+- PBRT Chapter 11.1 volume scattering processes demo (`dragon_fog`): the 3D signed-distance dragon volume (128×68×96 R8, generated offline from the Y-up converted Stanford `xyzrgb_dragon.obj` mesh by `tools/build_dragon_sdf.py`), the dark-gallery equirect backdrop (`tools/build_dragon_fog_sky.py`), analytic plinth and 0.60 m black/ivory checkerboard marble floor, ray-marched inhomogeneous fog with Beer–Lambert transmittance, two-lobe Henyey–Greenstein single scattering, 3D SDF soft volumetric shadows, SDF self-shadowing/AO, procedural patina, porcelain/jade subsurface approximation, orbit camera, spotlight controls and Final / Scatter-only / Fog-off views are original implementations in `projects/dragon_fog/src/App.cpp` and `shaders/dragon_fog_scene.glsl` — no external models or textures beyond the attributed Stanford `xyzrgb_dragon` asset; dedicated to the public domain under **CC0**. Implementation follows the volume-scattering techniques described in *Physically Based Rendering: From Theory to Implementation*, Chapter 11.1 (no book assets or code are included).
 - Vulkan SDK, glslang/glslc.
 - 本项目的窗口、数学、文本栅格化、渲染和热重载代码均为自包含实现，无 GLFW/GLM/stb/ImGui 依赖。

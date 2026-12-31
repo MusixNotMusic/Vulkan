@@ -1,10 +1,10 @@
 // PBR Book Chapter 8 — single-scene sampling comparison
 // (included by shaders/scene.frag; uses the scene/push-constant globals).
 //
-// One fixed analytic Cornell-style room (colored side walls, ceiling area light)
-// containing a Stanford Dragon triangle-mesh BVH (packed in a 512x512 RGBA8
-// data texture) is ray traced with eight Monte Carlo strategies, all sharing
-// the same camera, geometry, materials, light, path length and SPP budget:
+// One fixed analytic Cornell-style gallery room (colored side walls, checker
+// floor, ceiling area light, matte sphere + gloss-gold sphere + chrome sphere)
+// is ray traced with eight Monte Carlo strategies, all sharing the same
+// camera, geometry, materials, light, path length and SPP budget:
 //   0 Uniform random hemisphere sampling
 //   1 Stratified / jittered hemisphere sampling
 //   2 Low-discrepancy Halton (2,3) hemisphere sampling
@@ -25,8 +25,10 @@ const int SAMP_MAT_CEIL = 1;
 const int SAMP_MAT_BACK = 2;
 const int SAMP_MAT_LEFT = 3;
 const int SAMP_MAT_RIGHT = 4;
-const int SAMP_MAT_DRAGON = 5;
-const int SAMP_MAT_LIGHT = 7;
+const int SAMP_MAT_MATTE = 5;
+const int SAMP_MAT_GLOSS = 6;
+const int SAMP_MAT_CHROME = 7;
+const int SAMP_MAT_LIGHT = 8;
 
 const float SAMP_BAR_FRACTION = 0.085;
 const float SAMP_HEADER_FRACTION = 0.075;
@@ -36,14 +38,15 @@ const vec3 SAMP_LIGHT_CENTER = vec3(0.0, SAMP_LIGHT_Y, -0.22);
 const float SAMP_LIGHT_AREA = 4.0 * SAMP_LIGHT_HALF.x * SAMP_LIGHT_HALF.y;
 const vec3 SAMP_LIGHT_EMISSION = vec3(10.8, 10.0, 8.9);
 
-// Stanford Dragon triangle-mesh BVH packed by pbr_sampling/src/App.cpp into a
-// 512x512 RGBA8 dynamic data texture (bound as uTexture, texelFetch only).
-const int SAMP_BVH_TEX_W = 512;
-const int SAMP_BVH_NODE_BASE = 16;
-const int SAMP_BVH_TRI_BASE = 32784;
-const vec3 SAMP_DRAGON_BBOX_MIN = vec3(-0.706, 0.0, -0.418);
-const vec3 SAMP_DRAGON_BBOX_MAX = vec3(0.706, 0.995, 0.218);
-const float SAMP_GLOSS_PHONG = 36.0;
+// Analytic spheres: large matte ceramic (left), gold gloss lobe (right) and a
+// small chrome mirror sphere in front. All intersections stay closed-form.
+const vec3 SAMP_MATTE_CENTER = vec3(-0.43, 0.43, -0.16);
+const float SAMP_MATTE_RADIUS = 0.43;
+const vec3 SAMP_GLOSS_CENTER = vec3(0.43, 0.35, 0.20);
+const float SAMP_GLOSS_RADIUS = 0.35;
+const vec3 SAMP_CHROME_CENTER = vec3(0.02, 0.17, 0.58);
+const float SAMP_CHROME_RADIUS = 0.17;
+const float SAMP_GLOSS_PHONG = 220.0;
 
 const int SAMP_MAX_BOUNCES = 2;
 
@@ -225,7 +228,11 @@ vec3 sampCosineHemisphere(vec3 n, vec2 u) {
 }
 
 vec3 sampGlossF0() {
-    return vec3(0.96, 0.74, 0.38);
+    return vec3(0.98, 0.76, 0.38);
+}
+
+vec3 sampChromeF0() {
+    return vec3(0.90, 0.94, 0.99);
 }
 
 vec3 sampGlossReflect(vec3 n, vec3 wo) {
@@ -258,24 +265,47 @@ float sampGlossPdf(vec3 n, vec3 wo, vec3 wi) {
     return sampCosinePowerPdf(dot(wi, R), SAMP_GLOSS_PHONG);
 }
 
-vec3 sampDiffuseAlbedo(int mat) {
+vec3 sampDiffuseAlbedo(int mat, vec3 p) {
     if (mat == SAMP_MAT_FLOOR) {
-        return vec3(0.72, 0.70, 0.66);
+        // 0.5 m checker tiles: warm stone / deep slate.
+        int ix = int(floor((p.x + 1.0) * 2.0));
+        int iz = int(floor((p.z + 1.0) * 2.0));
+        int parity = (ix + iz) & 1;
+        return (parity == 0) ? vec3(0.80, 0.77, 0.70) : vec3(0.14, 0.18, 0.25);
     }
     if (mat == SAMP_MAT_CEIL) {
-        return vec3(0.52, 0.52, 0.50);
+        // Dark trim frame around the emissive ceiling panel.
+        vec2 d = abs(p.xz - SAMP_LIGHT_CENTER.xz);
+        float margin = max(d.x - SAMP_LIGHT_HALF.x, d.y - SAMP_LIGHT_HALF.y);
+        if (margin < 0.055) {
+            return vec3(0.09, 0.10, 0.13);
+        }
+        return vec3(0.42, 0.44, 0.48);
     }
     if (mat == SAMP_MAT_BACK) {
-        return vec3(0.76, 0.74, 0.68);
+        // Warm plaster back wall with a darker lower wainscot and wood trim.
+        if (abs(p.y - 0.32) < 0.015) {
+            return vec3(0.28, 0.22, 0.18);
+        }
+        if (p.y < 0.32) {
+            return vec3(0.60, 0.56, 0.50);
+        }
+        return vec3(0.78, 0.75, 0.67);
     }
     if (mat == SAMP_MAT_LEFT) {
-        return vec3(0.66, 0.12, 0.09);
+        return vec3(0.68, 0.10, 0.08);
     }
     if (mat == SAMP_MAT_RIGHT) {
-        return vec3(0.10, 0.50, 0.18);
+        return vec3(0.08, 0.52, 0.20);
     }
-    if (mat == SAMP_MAT_DRAGON) {
+    if (mat == SAMP_MAT_MATTE) {
+        return vec3(0.84, 0.81, 0.75);
+    }
+    if (mat == SAMP_MAT_GLOSS) {
         return sampGlossF0();
+    }
+    if (mat == SAMP_MAT_CHROME) {
+        return sampChromeF0();
     }
     return vec3(0.0);
 }
@@ -285,147 +315,22 @@ bool sampIsLightRect(vec3 p) {
     return d.x <= SAMP_LIGHT_HALF.x && d.y <= SAMP_LIGHT_HALF.y;
 }
 
-// ---------------------------------------------------------------------------
-// Stanford Dragon BVH traversal (packed triangle mesh in uTexture)
-// ---------------------------------------------------------------------------
-vec4 sampBvhTexel(int texelIndex) {
-    return texelFetch(uTexture, ivec2(texelIndex % SAMP_BVH_TEX_W, texelIndex / SAMP_BVH_TEX_W), 0);
-}
-
-float sampU16Pair(float lo, float hi) {
-    float a = floor(clamp(lo, 0.0, 1.0) * 255.0 + 0.5);
-    float b = floor(clamp(hi, 0.0, 1.0) * 255.0 + 0.5);
-    return (a + b * 256.0) / 65535.0;
-}
-
-void sampLoadDragonNode(int nodeIndex, out vec3 bmin, out vec3 bmax, out int a, out int b) {
-    int base = SAMP_BVH_NODE_BASE + nodeIndex * 4;
-    vec4 t0 = sampBvhTexel(base + 0);
-    vec4 t1 = sampBvhTexel(base + 1);
-    vec4 t2 = sampBvhTexel(base + 2);
-    vec4 t3 = sampBvhTexel(base + 3);
-    vec3 span = SAMP_DRAGON_BBOX_MAX - SAMP_DRAGON_BBOX_MIN;
-    vec3 nmin = vec3(sampU16Pair(t0.r, t0.g), sampU16Pair(t0.b, t0.a), sampU16Pair(t1.r, t1.g));
-    vec3 nmax = vec3(sampU16Pair(t1.b, t1.a), sampU16Pair(t2.r, t2.g), sampU16Pair(t2.b, t2.a));
-    bmin = SAMP_DRAGON_BBOX_MIN + span * nmin;
-    bmax = SAMP_DRAGON_BBOX_MIN + span * nmax;
-    a = int(floor(sampU16Pair(t3.r, t3.g) * 65535.0 + 0.5));
-    b = int(floor(sampU16Pair(t3.b, t3.a) * 65535.0 + 0.5));
-}
-
-void sampLoadDragonTriangle(int triangleIndex, out vec3 v0, out vec3 v1, out vec3 v2,
-                            out vec3 n0, out vec3 n1, out vec3 n2) {
-    int base = SAMP_BVH_TRI_BASE + triangleIndex * 9;
-    vec4 t0 = sampBvhTexel(base + 0);
-    vec4 t1 = sampBvhTexel(base + 1);
-    vec4 t2 = sampBvhTexel(base + 2);
-    vec4 t3 = sampBvhTexel(base + 3);
-    vec4 t4 = sampBvhTexel(base + 4);
-    vec4 t5 = sampBvhTexel(base + 5);
-    vec4 t6 = sampBvhTexel(base + 6);
-    vec4 t7 = sampBvhTexel(base + 7);
-    vec4 t8 = sampBvhTexel(base + 8);
-    vec3 span = SAMP_DRAGON_BBOX_MAX - SAMP_DRAGON_BBOX_MIN;
-    v0 = SAMP_DRAGON_BBOX_MIN + span * vec3(sampU16Pair(t0.r, t0.g), sampU16Pair(t0.b, t0.a), sampU16Pair(t1.r, t1.g));
-    v1 = SAMP_DRAGON_BBOX_MIN + span * vec3(sampU16Pair(t1.b, t1.a), sampU16Pair(t2.r, t2.g), sampU16Pair(t2.b, t2.a));
-    v2 = SAMP_DRAGON_BBOX_MIN + span * vec3(sampU16Pair(t3.r, t3.g), sampU16Pair(t3.b, t3.a), sampU16Pair(t4.r, t4.g));
-    n0 = normalize(vec3(sampU16Pair(t4.b, t4.a), sampU16Pair(t5.r, t5.g), sampU16Pair(t5.b, t5.a)) * 2.0 - 1.0);
-    n1 = normalize(vec3(sampU16Pair(t6.r, t6.g), sampU16Pair(t6.b, t6.a), sampU16Pair(t7.r, t7.g)) * 2.0 - 1.0);
-    n2 = normalize(vec3(sampU16Pair(t7.b, t7.a), sampU16Pair(t8.r, t8.g), sampU16Pair(t8.b, t8.a)) * 2.0 - 1.0);
-}
-
-bool sampIntersectDragon(vec3 ro, vec3 rd, float maxT, out float outT, out vec3 outN) {
-    float bestT = maxT;
-    vec3 bestN = vec3(0.0, 1.0, 0.0);
-    vec3 invDir = vec3(
-        abs(rd.x) > 1.0e-8 ? (1.0 / rd.x) : (rd.x >= 0.0 ? 1.0e8 : -1.0e8),
-        abs(rd.y) > 1.0e-8 ? (1.0 / rd.y) : (rd.y >= 0.0 ? 1.0e8 : -1.0e8),
-        abs(rd.z) > 1.0e-8 ? (1.0 / rd.z) : (rd.z >= 0.0 ? 1.0e8 : -1.0e8));
-    // Analytic root-AABB rejection avoids touching the data texture for the
-    // vast majority of rays (and shadow rays) that never reach the dragon.
-    {
-        vec3 ta = (SAMP_DRAGON_BBOX_MIN - ro) * invDir;
-        vec3 tb = (SAMP_DRAGON_BBOX_MAX - ro) * invDir;
-        vec3 tsmall = min(ta, tb);
-        vec3 tbig = max(ta, tb);
-        float tNear = max(max(tsmall.x, tsmall.y), tsmall.z);
-        float tFar = min(min(tbig.x, tbig.y), tbig.z);
-        if (tFar < max(tNear, 0.0) || tNear > bestT) {
-            return false;
-        }
+bool sampIntersectSphere(vec3 ro, vec3 rd, vec3 center, float radius, float maxT,
+                         out float outT, out vec3 outN) {
+    vec3 oc = ro - center;
+    float b = dot(oc, rd);
+    float c = dot(oc, oc) - radius * radius;
+    float disc = b * b - c;
+    if (disc <= 0.0) {
+        return false;
     }
-    vec4 hdr = sampBvhTexel(0);
-    int nodeCount = int(floor(sampU16Pair(hdr.r, hdr.g) * 65535.0 + 0.5));
-    // Stackless DFS-preorder traversal: every node stores an escape index to
-    // the first node after its subtree, so no dynamic stack array is needed.
-    int nodeIndex = 0;
-    while (nodeIndex < nodeCount) {
-        vec3 bmin;
-        vec3 bmax;
-        int a;
-        int b;
-        sampLoadDragonNode(nodeIndex, bmin, bmax, a, b);
-        bool isLeaf = (b & 0x8000) != 0;
-        int escape = isLeaf ? (b & 0x1FFF) : b;
-        vec3 ta = (bmin - ro) * invDir;
-        vec3 tb = (bmax - ro) * invDir;
-        vec3 tsmall = min(ta, tb);
-        vec3 tbig = max(ta, tb);
-        float tNear = max(max(tsmall.x, tsmall.y), tsmall.z);
-        float tFar = min(min(tbig.x, tbig.y), tbig.z);
-        if (tFar < max(tNear, 0.0) || tNear > bestT) {
-            nodeIndex = escape;
-            continue;
-        }
-        if (!isLeaf) {
-            nodeIndex = nodeIndex + 1;
-            continue;
-        }
-        int count = ((b >> 13) & 3) + 1;
-        for (int i = 0; i < count; ++i) {
-            vec3 v0;
-            vec3 v1;
-            vec3 v2;
-            vec3 n0;
-            vec3 n1;
-            vec3 n2;
-            sampLoadDragonTriangle(a + i, v0, v1, v2, n0, n1, n2);
-            vec3 e1 = v1 - v0;
-            vec3 e2 = v2 - v0;
-            vec3 pvec = cross(rd, e2);
-            float det = dot(e1, pvec);
-            if (abs(det) < 1.0e-8) {
-                continue;
-            }
-            float invDet = 1.0 / det;
-            vec3 tvec = ro - v0;
-            float u = dot(tvec, pvec) * invDet;
-            if (u < 0.0 || u > 1.0) {
-                continue;
-            }
-            vec3 qvec = cross(tvec, e1);
-            float v = dot(rd, qvec) * invDet;
-            if (v < 0.0 || u + v > 1.0) {
-                continue;
-            }
-            float t = dot(e2, qvec) * invDet;
-            if (t > 1.0e-4 && t < bestT) {
-                bestT = t;
-                vec3 n = normalize((1.0 - u - v) * n0 + u * n1 + v * n2);
-                if (dot(n, rd) > 0.0) {
-                    n = -n;
-                }
-                bestN = n;
-            }
-        }
-        nodeIndex = escape;
+    float t = -b - sqrt(disc);
+    if (t <= 1.0e-4 || t >= maxT) {
+        return false;
     }
-    if (bestT < maxT) {
-        outT = bestT;
-        outN = bestN;
-        return true;
-    }
-    return false;
+    outT = t;
+    outN = normalize((ro + rd * t) - center);
+    return true;
 }
 
 bool sampIntersect(vec3 ro, vec3 rd, out SampHit hit) {
@@ -472,7 +377,7 @@ bool sampIntersect(vec3 ro, vec3 rd, out SampHit hit) {
     }
 
     // Left wall x = -1 (red, inward normal +X).
-    if (rd.x > 1.0e-6) {
+    if (rd.x < -1.0e-6) {
         t = (-1.0 - ro.x) / rd.x;
         if (t > 1.0e-4 && t < hit.t) {
             p = ro + rd * t;
@@ -483,7 +388,7 @@ bool sampIntersect(vec3 ro, vec3 rd, out SampHit hit) {
     }
 
     // Right wall x = +1 (green, inward normal -X).
-    if (rd.x < -1.0e-6) {
+    if (rd.x > 1.0e-6) {
         t = (1.0 - ro.x) / rd.x;
         if (t > 1.0e-4 && t < hit.t) {
             p = ro + rd * t;
@@ -493,15 +398,18 @@ bool sampIntersect(vec3 ro, vec3 rd, out SampHit hit) {
         }
     }
 
-    // Stanford Dragon triangle mesh (glossy gold, BVH-accelerated).
+    // Analytic spheres: matte ceramic, gold gloss lobe, chrome mirror.
     {
-        float dragonT;
-        vec3 dragonN;
-        if (sampIntersectDragon(ro, rd, hit.t, dragonT, dragonN)) {
-            hit.t = dragonT;
-            hit.p = ro + rd * dragonT;
-            hit.n = dragonN;
-            hit.mat = SAMP_MAT_DRAGON;
+        float st;
+        vec3 sn;
+        if (sampIntersectSphere(ro, rd, SAMP_MATTE_CENTER, SAMP_MATTE_RADIUS, hit.t, st, sn)) {
+            hit.t = st; hit.p = ro + rd * st; hit.n = sn; hit.mat = SAMP_MAT_MATTE;
+        }
+        if (sampIntersectSphere(ro, rd, SAMP_GLOSS_CENTER, SAMP_GLOSS_RADIUS, hit.t, st, sn)) {
+            hit.t = st; hit.p = ro + rd * st; hit.n = sn; hit.mat = SAMP_MAT_GLOSS;
+        }
+        if (sampIntersectSphere(ro, rd, SAMP_CHROME_CENTER, SAMP_CHROME_RADIUS, hit.t, st, sn)) {
+            hit.t = st; hit.p = ro + rd * st; hit.n = sn; hit.mat = SAMP_MAT_CHROME;
         }
     }
 
@@ -532,6 +440,7 @@ vec3 sampTracePath(vec3 ro, vec3 rd, int method, int spp, int sampleIdx, ivec2 p
     vec3 throughput = vec3(1.0);
     vec3 prevPos = vec3(0.0);
     float prevBsdfPdf = 0.0;
+    bool prevSpecular = false;
 
     // Up to 3 scattering events + terminal hit (camera hit counts as bounce 0).
     for (int bounce = 0; bounce < SAMP_MAX_BOUNCES + 1; ++bounce) {
@@ -543,6 +452,11 @@ vec3 sampTracePath(vec3 ro, vec3 rd, int method, int spp, int sampleIdx, ivec2 p
         if (hit.mat == SAMP_MAT_LIGHT) {
             if (bounce == 0) {
                 // Camera directly sees the emitter.
+                radiance += throughput * SAMP_LIGHT_EMISSION;
+            } else if (prevSpecular) {
+                // A delta mirror reflection reached the light: NEE cannot
+                // sample through a delta BSDF, so the BSDF path takes the full
+                // emitted radiance for every strategy.
                 radiance += throughput * SAMP_LIGHT_EMISSION;
             } else if (method == 7) {
                 // MIS: BSDF-sampled path landed on the light; balance heuristic
@@ -559,7 +473,8 @@ vec3 sampTracePath(vec3 ro, vec3 rd, int method, int spp, int sampleIdx, ivec2 p
                 radiance += throughput * SAMP_LIGHT_EMISSION;
             }
             // Method 6 (NEE without MIS) already accounted direct light at the
-            // previous vertex; a BSDF-sampled ray hitting the light is ignored.
+            // previous diffuse/glossy vertex; a BSDF-sampled ray hitting the
+            // light is ignored.
             break;
         }
 
@@ -567,14 +482,28 @@ vec3 sampTracePath(vec3 ro, vec3 rd, int method, int spp, int sampleIdx, ivec2 p
             break;
         }
 
-        bool glossy = (hit.mat == SAMP_MAT_DRAGON);
+        bool glossy = (hit.mat == SAMP_MAT_GLOSS);
+        bool chrome = (hit.mat == SAMP_MAT_CHROME);
         vec3 n = normalize(hit.n);
         vec3 wo = -rd;
         if (dot(n, wo) < 0.0) {
             n = -n;
         }
         vec3 p = hit.p + n * 1.0e-3;
-        vec3 albedo = sampDiffuseAlbedo(hit.mat);
+
+        if (chrome) {
+            // Delta mirror: deterministic reflection, no NEE at this vertex.
+            vec3 wi = normalize(reflect(rd, n));
+            throughput *= sampChromeF0();
+            prevSpecular = true;
+            prevPos = p;
+            prevBsdfPdf = 0.0;
+            ro = p;
+            rd = wi;
+            continue;
+        }
+        prevSpecular = false;
+        vec3 albedo = sampDiffuseAlbedo(hit.mat, hit.p);
 
         if (method <= 5) {
             // Pure BSDF sampling path tracer (no explicit light sampling):
@@ -638,7 +567,7 @@ vec3 sampTracePath(vec3 ro, vec3 rd, int method, int spp, int sampleIdx, ivec2 p
         }
 
         // BSDF continuation for indirect illumination (cosine for diffuse,
-        // cosine-power lobe for the glossy gold dragon).
+        // cosine-power lobe for the gloss-gold sphere).
         vec2 ub = vec2(sampRandom(seed, pix, sampleIdx, bounce * 2 + 1, 0),
                        sampRandom(seed, pix, sampleIdx, bounce * 2 + 1, 1));
         vec3 wi;

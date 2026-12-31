@@ -18,6 +18,26 @@
 | --- | --- | --- | --- |
 | [![pbr sampling](docs/pbr_sampling.png)](projects/pbr_sampling/README.md) | [![pbr sampling 4 spp](docs/pbr_sampling_4spp.jpg)](projects/pbr_sampling/README.md) | [![pbr sampling Sobol solo](docs/pbr_sampling_solo_sobol.jpg)](projects/pbr_sampling/README.md) | [![pbr sampling MIS solo](docs/pbr_sampling_solo_mis.jpg)](projects/pbr_sampling/README.md) |
 
+| PBRT 第 10 章射线微分 ON | OFF（固定 LOD 0 锯齿） | Footprint Debug 热力图 | EWA 筛选纹理 |
+| --- | --- | --- | --- |
+| [![ray differentials on](docs/ray_differentials_on.png)](projects/ray_differentials/README.md) | [![ray differentials off](docs/ray_differentials_off.png)](projects/ray_differentials/README.md) | [![ray differentials debug](docs/ray_differentials_debug.jpg)](projects/ray_differentials/README.md) | [![ray differentials ewa](docs/ray_differentials_ewa.png)](projects/ray_differentials/README.md) |
+
+| UVMapping · 艺术瓷砖立方体 | PlanarMapping · 青花瓷瓶 | SphericalMapping · 胡桃木球 | CylindricalMapping · 拉丝钢摩卡壶 |
+| --- | --- | --- | --- |
+| [![texture mapping uv](docs/texture_mapping_uv.png)](projects/texture_mapping/README.md) | [![texture mapping planar](docs/texture_mapping_planar.png)](projects/texture_mapping/README.md) | [![texture mapping spherical](docs/texture_mapping_spherical.png)](projects/texture_mapping/README.md) | [![texture mapping cylindrical](docs/texture_mapping_cylindrical.png)](projects/texture_mapping/README.md) |
+
+| PBRT 10.4 图像纹理 2×2 对比网格 | EWA 各向异性 8× | Trilinear 三线性 | Footprint Debug 热力图 |
+| --- | --- | --- | --- |
+| [![image texture grid](docs/image_texture_grid.png)](projects/image_texture/README.md) | [![image texture ewa](docs/image_texture_ewa.png)](projects/image_texture/README.md) | [![image texture trilinear](docs/image_texture_trilinear.png)](projects/image_texture/README.md) | [![image texture debug](docs/image_texture_debug.png)](projects/image_texture/README.md) |
+
+| Bump Floor 多层地砖大厅（Bump On） | 同视角 Bump Off 平坦对照 | 近景浮雕与台阶细节 | 反向 360° 环绕视角 |
+| --- | --- | --- | --- |
+| [![bump floor lit](docs/bump_floor_lit.png)](projects/bump_floor/README.md) | [![bump floor off](docs/bump_floor_bump_off.png)](projects/bump_floor/README.md) | [![bump floor close](docs/bump_floor_close.png)](projects/bump_floor/README.md) | [![bump floor rotated](docs/bump_floor_rotated.png)](projects/bump_floor/README.md) |
+
+| Dragon Fog 聚光灯穿雾（最终合成） | 仅单次体积散射 + SDF 阴影 | 象牙瓷材质 | 反向环绕视角 |
+| --- | --- | --- | --- |
+| [![dragon fog lit](docs/dragon_fog_lit.png)](projects/dragon_fog/README.md) | [![dragon fog scatter](docs/dragon_fog_scatter.png)](projects/dragon_fog/README.md) | [![dragon fog porcelain](docs/dragon_fog_porcelain.png)](projects/dragon_fog/README.md) | [![dragon fog rear](docs/dragon_fog_rear.png)](projects/dragon_fog/README.md) |
+
 ## 项目列表
 
 | 项目 ID | 类型 | 内容简介 | 详细文档 |
@@ -32,6 +52,11 @@
 | `glass_cup` | DLL | DSDF 狄拉克δ分布玻璃杯：胡桃木桌、白墙与单扇窗、平行阳光光斑/杯影/焦散、棋盘瓷砖地面 | [`projects/glass_cup/README.md`](projects/glass_cup/README.md) |
 | `bvh_scene` | DLL | BVH 实时光追展厅：运行时 SAH BVH + 可切换 DDA/Octree/VDB/SDF 对比加速结构、152 图元/31 材质/6 光源、NEE 软阴影、反射/折射/全反射 | [`projects/bvh_scene/README.md`](projects/bvh_scene/README.md) |
 | `pbr_sampling` | DLL | PBR Book 第 8 章单场景采样对比：同一 Cornell 房间/相机/预算下 4×2 并排渲染 Uniform / Stratified / Halton / Sobol / Hammersley / Cosine / NEE / MIS 八种策略（含采样类型字段 T0–T7、solo 视图与 1–64 SPP） | [`projects/pbr_sampling/README.md`](projects/pbr_sampling/README.md) |
+| `ray_differentials` | DLL | PBRT 第 10 章镜面反射与透射的射线微分：纹理画廊 + 铬镜球/电介质玻璃球，ON/OFF/Footprint Debug/EWA 各向异性筛选函数 `rdFilteredTexture()` 对比，约 455 FPS | [`projects/ray_differentials/README.md`](projects/ray_differentials/README.md) |
+| `texture_mapping` | DLL | PBRT 第 10 章纹理坐标生成四个独立场景：UVMapping 六面艺术瓷砖立方体、PlanarMapping 平面投影青花瓷瓶、SphericalMapping 真实木色胡桃木纹理球、CylindricalMapping 复杂八角摩卡壶（拉丝不锈钢 + 黑色手柄/旋钮 + 壶嘴 + 黄铜阀）；2048×2048 程序化图集 + 相邻像素足迹 `textureGrad` + 2×2 超采样，约 202–498 FPS | [`projects/texture_mapping/README.md`](projects/texture_mapping/README.md) |
+| `image_texture` | DLL | PBRT 第 10.4 节图像纹理 + 10.5.4 Bump 地砖：1024×1024 装饰瓷砖图像（Alpha 为高度场）+ 11 级 mip 链，2×2 对比 Point / Bilinear / Trilinear / EWA 各向异性 8×，实现 PBRT 宽度选级、EWA 椭圆高斯权重、Repeat/Clamp/Black wrap、Scale/Invert、Footprint Debug 热力图，以及由 Alpha 高度数据前向差分生成的地砖 Bump Mapping（键 `B` 开关）；透视瓷砖地面 + 图像球 + 画框面板，155–945 FPS | [`projects/image_texture/README.md`](projects/image_texture/README.md) |
+| `bump_floor` | DLL | PBRT 第 10.5.4 节 Bump Mapping 复杂多层地砖大厅：无限板岩广场 + 4.0–5.4 m 边饰环带 + 三层方形台阶（棋盘大理石 / 45° 罗盘花纹 / 2.8 m 巨型徽章），双 2048×2048 颜色+辅助图集（R 高度 / G 缝隙遮蔽 / B 粗糙度 / A 金属度），PBRT 前向差分法线扰动 + 柔和台阶阴影 + 金属度 PBR；**鼠标拖拽 360° 旋转、滚轮缩放、Space 自动旋转**，`B` 开关 Bump，`1/2/3` 切换光照/高度/法线视图；约 117 FPS | [`projects/bump_floor/README.md`](projects/bump_floor/README.md) |
+| `dragon_fog` | DLL | PBRT 第 11.1 节 Volume Scattering Processes：用户提供的斯坦福龙 `xyzrgb_dragon.obj`（124,943 有效顶点 / 249,882 三角形，Y-up 四足站立姿态，转换为 DRG1 + 程序化 patina）立于雕花石台与 **0.60 m 黑白/象牙棋盘格大理石地面**，暖色聚光灯穿雾——Beer–Lambert 透射、双叶 Henyey–Greenstein 相函数单次散射、128×68×96 3D SDF 体积软阴影/自阴影/AO、多次散射冷色雾填充与 48 步抖动体积光线步进；鎏金青铜 / 象牙瓷 / 青玉材质；**鼠标拖拽 360° 环绕、滚轮缩放、方向键移动聚光灯**，`1/2/3` 切换 Final / 仅单次散射 / 关雾，`B` 开关雾，`M/G/P` 材质/密度/相位；约 66 FPS | [`projects/dragon_fog/README.md`](projects/dragon_fog/README.md) |
 | `whale_girl` | DLL | 鲸鱼女孩 PBR 棋盘舞台：151k 三角形蒙皮模型、63 骨骼、228 帧动作、骨架叠加 | [`projects/whale_girl/README.md`](projects/whale_girl/README.md) |
 
 所有场景项目注册在 [`projects/projects.manifest`](projects/projects.manifest)；截图统一位于 [`docs/`](docs/)，各项目 README 内嵌了对应截图。
@@ -41,7 +66,7 @@
 - **混合多项目架构**：`engine_core` 静态库 + 场景 DLL + 独立 exe；`--project <id>` 选择项目，`--list-projects` 查看全部。
 - **Shader 热重载 + C++ 场景 DLL 热重载**：保存代码/着色器不重启窗口；编译失败保留上一份可用管线/DLL。
 - **Vulkan 1.3 自包含渲染器**：dynamic rendering、2 frames in flight、4× MSAA、ACES tone mapping、WIC 2D/3D/H2D1/动态纹理、GDI 中文文字与碰撞避让；无 GLFW/GLM/stb/ImGui 依赖。
-- **现代渲染专题**：GGX PBR 与法线贴图、体积云与物理大气、BRDF/BTDF/BSSRDF、DSDF 多界面玻璃光线追踪、SAH BVH 与 DDA/Octree/VDB/SDF 对比加速结构实时光线追踪、PBR Book 第 8 章单场景多采样策略（含 Halton/Sobol/Hammersley 低差异序列）实时对比。
+- **现代渲染专题**：GGX PBR 与法线贴图、体积云与物理大气、BRDF/BTDF/BSSRDF、DSDF 多界面玻璃光线追踪、SAH BVH 与 DDA/Octree/VDB/SDF 对比加速结构实时光线追踪、PBR Book 第 8 章单场景多采样策略（含 Halton/Sobol/Hammersley 低差异序列）实时对比、PBRT 第 10 章镜面反射/透射射线微分与纹理 mip 足迹过滤、UVMapping 瓷砖立方体 / PlanarMapping 青花瓷瓶 / SphericalMapping 胡桃木球 / CylindricalMapping 摩卡壶四个独立材质场景、以及 PBRT 10.4 图像纹理（Point / Bilinear / Trilinear / EWA 8× 各向异性过滤、wrap 模式与 scale/invert）与 10.5.4 Bump Mapping 地砖浮雕（Alpha 高度数据前向差分扰动法线）、可 360° 环绕旋转的多层地砖大厅 Bump 场景、以及 PBRT 11.1 体积散射过程（斯坦福龙 xyzrgb 扫描 + 聚光灯穿雾：Beer–Lambert 透射、双叶 HG 单次散射、3D SDF 体积软阴影、可环绕相机与三种雾视图）。
 - **完整工程链**：CMake/Ninja、Debug validation、Release 打包脚本（含运行库、`vulkan-1.dll`、`glslc.exe` 与全部场景资源）。
 - **可复现资源**：程序化生成脚本 + 第三方资产署名与许可证清单。
 
@@ -74,6 +99,11 @@
 .\dev.cmd -Project glass_cup
 .\dev.cmd -Project bvh_scene
 .\dev.cmd -Project pbr_sampling
+.\dev.cmd -Project ray_differentials
+.\dev.cmd -Project texture_mapping
+.\dev.cmd -Project image_texture
+.\dev.cmd -Project bump_floor
+.\dev.cmd -Project dragon_fog
 ```
 
 ```powershell
@@ -142,7 +172,7 @@ VulkanFramework.exe --help                   # 全部参数
 - **WDAS 体积云密度**：**Walt Disney Animation Studios Cloud Data Set** © 2017 Disney Enterprises, Inc. — **CC BY-SA 3.0**；参考照片 Kevin Udy — **CC BY-SA 3.0**（详见 `assets/disney_cloud/ATTRIBUTION.md`）。
 - **鲸鱼女孩（大肥鱼 v2）**：[azwosile/DeepSeek-whale-girl-3D](https://github.com/azwosile/DeepSeek-whale-girl-3D) — 角色模型/贴图/动作 **CC BY-NC-SA 4.0**（仅限非商用，相同方式共享；源仓库代码 MIT）；舞台资源程序化 CC0（详见 `assets/whale_girl/ATTRIBUTION.md`）。
 - **RDR2 云与物理大气**：运行时天气模拟、3D 噪声与大气 LUT 均为原创/程序化生成（**CC0**），无游戏素材；实现思路参考 SIGGRAPH 2019 与 EGSR 2020 论文，与 Rockstar / Take-Two / Epic Games 无关。
-- **斯坦福龙 / 泳池 / 玻璃杯 / BVH 展厅 / PBR 采样对比**：模型与资源署名见 `assets/stanford_dragon/ATTRIBUTION.md`、`assets/water_pool/ATTRIBUTION.md`、`assets/glass_cup/ATTRIBUTION.md`；程序化与原创实现采用 **CC0**。
+- **斯坦福龙 / 泳池 / 玻璃杯 / BVH 展厅 / PBR 采样对比 / 射线微分 / 纹理坐标生成 / 图像纹理 / Bump 地砖大厅 / Dragon Fog**：模型与资源署名见 `assets/stanford_dragon/ATTRIBUTION.md`、`assets/xyzrgb_dragon/ATTRIBUTION.md`、`assets/dragon_fog/ATTRIBUTION.md`、`assets/water_pool/ATTRIBUTION.md`、`assets/glass_cup/ATTRIBUTION.md`；程序化与原创实现采用 **CC0**（`dragon_fog` 使用用户提供的 `xyzrgb_dragon.obj` 转换模型并离线派生 SDF 体积，`stanford_dragon` 项目仍使用原有 DragonAttenuation 资源）。
 - 其余项目（场景模板、BVH 展厅等）的几何与着色器为仓库原创实现，无第三方模型或贴图。
 
 完整署名、许可证链接与修改说明见 [`docs/framework.md#credits`](docs/framework.md#credits) 与 [`packaging/THIRD_PARTY_NOTICES.txt`](packaging/THIRD_PARTY_NOTICES.txt)。

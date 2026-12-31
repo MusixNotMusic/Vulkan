@@ -70,6 +70,39 @@ Copy-Item -Force (Join-Path $root 'docs/rdr2_clouds.png') $staging
 Copy-Item -Force (Join-Path $root 'docs/glass_cup.png') $staging
 Copy-Item -Force (Join-Path $root 'docs/bvh_scene.png') $staging
 Copy-Item -Force (Join-Path $root 'docs/pbr_sampling.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/ray_differentials_on.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/ray_differentials_off.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/ray_differentials_ewa.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/texture_mapping_uv.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/texture_mapping_planar.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/texture_mapping_spherical.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/texture_mapping_cylindrical.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/image_texture_grid.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/image_texture_ewa.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/image_texture_trilinear.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/image_texture_debug.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/image_texture_wrap_modes.jpg') $staging
+Copy-Item -Force (Join-Path $root 'docs/image_texture_bump_compare.jpg') $staging
+Copy-Item -Force (Join-Path $root 'docs/image_texture_height.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/bump_floor_lit.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/bump_floor_bump_off.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/bump_floor_close.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/bump_floor_rotated.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/bump_floor_height.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/bump_floor_normal.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/bump_floor_compare.jpg') $staging
+Copy-Item -Force (Join-Path $root 'docs/bump_floor_atlas.jpg') $staging
+Copy-Item -Force (Join-Path $root 'docs/dragon_fog_lit.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/dragon_fog_scatter.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/dragon_fog_nofog.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/dragon_fog_rear.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/dragon_fog_close.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/dragon_fog_porcelain.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/dragon_fog_jade.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/dragon_fog_forward.png') $staging
+Copy-Item -Force (Join-Path $root 'docs/dragon_fog_compare.jpg') $staging
+Copy-Item -Force (Join-Path $root 'docs/dragon_fog_materials.jpg') $staging
+Copy-Item -Force (Join-Path $root 'docs/dragon_fog_sdf.jpg') $staging
 
 # Runtime shader compiler (self-contained, no Vulkan SDK required).
 $glslc = $null
@@ -175,8 +208,8 @@ foreach ($project in $projects) {
 
 $projectLines = ($projects | ForEach-Object { "$($_.Id)=$($_.Name)" }) -join "`n"
 $buildInfo = @"
-Vulkan Solar System / Volumetric Clouds / RDR2 Clouds / Whale Girl / Glass Cup / BVH Scene / PBR Sampling
-=========================================================================================================
+Vulkan Solar System / Volumetric Clouds / RDR2 Clouds / Whale Girl / Glass Cup / BVH Scene / PBR Sampling / Ray Differentials / Texture Mapping / Image Texture / Bump Floor / Dragon Fog
+=========================================================================================================================================================================================
 Package: $packageName
 Platform: Windows x64
 Build configuration: RelWithDebInfo (Release)
@@ -187,6 +220,9 @@ Textures: Solar System Scope (CC BY 4.0)
 Cloud model: Walt Disney Animation Studios Cloud Data Set, 8th-res R8 volume
   (c) 2017 Disney Enterprises, Inc., CC BY-SA 3.0; reference photo Kevin Udy (CC BY-SA 3.0)
   See assets/disney_cloud/ATTRIBUTION.md and THIRD_PARTY_NOTICES.txt.
+Dragon assets: xyzrgb_dragon.obj (Stanford 3D Scanning Repository) converted for dragon_fog
+  and DragonAttenuation via Khronos glTF Sample Assets for stanford_dragon;
+  see assets/xyzrgb_dragon/ATTRIBUTION.md and assets/stanford_dragon/ATTRIBUTION.md.
 
 Scene projects:
 $projectLines

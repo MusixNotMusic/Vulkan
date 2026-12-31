@@ -71,6 +71,12 @@ const int MATERIAL_PBR_POOL_TILES = 2048;
 const int MATERIAL_PBR_GLASS_DSDF = 4096;
 const int MATERIAL_PBR_BVH_SCENE = 8192;
 const int MATERIAL_PBR_SAMPLING_SCENE = 16384;
+const int MATERIAL_PBR_RAYDIFF_SCENE = 32768;
+const int MATERIAL_PBR_TEXMAPPING_SCENE = 65536;
+const int MATERIAL_PBR_IMAGETEX_SCENE = 131072;
+const int MATERIAL_PBR_BUMPFLOOR_SCENE = 262144;
+const int MATERIAL_PBR_DRAGONFOG_SCENE = 524288;
+const int MATERIAL_PBR_DRAGONFOG_FOG = 1048576;
 
 const float PI = 3.14159265359;
 const float SUN_ENERGY = 12.5;
@@ -3453,6 +3459,11 @@ vec3 shadePbr(vec3 worldPosition, vec3 geometricNormal, vec3 viewDir, vec3 light
 }
 
 #include "sampling_scene.glsl"
+#include "raydiff_scene.glsl"
+#include "texmapping_scene.glsl"
+#include "image_texture_scene.glsl"
+#include "bump_floor_scene.glsl"
+#include "dragon_fog_scene.glsl"
 
 void main() {
     vec4 texel = texture(uTexture, vUV);
@@ -3461,7 +3472,19 @@ void main() {
     float alpha = isPbr ? 1.0 : texel.a * pc.baseColor.a;
 
     vec3 color;
-    if ((pc.materialFlags & MATERIAL_PBR_SAMPLING_SCENE) != 0) {
+    if ((pc.materialFlags & MATERIAL_PBR_DRAGONFOG_FOG) != 0) {
+        color = dragonfogShadeFog();
+    } else if ((pc.materialFlags & MATERIAL_PBR_DRAGONFOG_SCENE) != 0) {
+        color = dragonfogShadeScene();
+    } else if ((pc.materialFlags & MATERIAL_PBR_BUMPFLOOR_SCENE) != 0) {
+        color = bumpfloorShadeScene();
+    } else if ((pc.materialFlags & MATERIAL_PBR_IMAGETEX_SCENE) != 0) {
+        color = imagetexShadeScene();
+    } else if ((pc.materialFlags & MATERIAL_PBR_TEXMAPPING_SCENE) != 0) {
+        color = texmappingShadeScene();
+    } else if ((pc.materialFlags & MATERIAL_PBR_RAYDIFF_SCENE) != 0) {
+        color = raydiffShadeScene();
+    } else if ((pc.materialFlags & MATERIAL_PBR_SAMPLING_SCENE) != 0) {
         color = samplingShadeScene();
     } else if ((pc.materialFlags & MATERIAL_UNLIT) != 0) {
         color = albedo * max(pc.emissive, 0.0);

@@ -141,6 +141,76 @@ enum MaterialFlags : uint32_t {
     //   specular    = view mode: 0 = 4x2 comparison grid, 1..8 = solo method
     //   roughness   = deterministic sample seed (rounded to uint)
     MATERIAL_PBR_SAMPLING_SCENE = 1u << 14,
+    // PBRT Chapter 10 ray-differential texture filtering demo
+    // (ray_differentials): a camera-facing full-screen quad traces an analytic
+    // texel test gallery (textured room + mirror sphere + dielectric glass
+    // sphere) with ray differentials propagated through specular reflection
+    // and transmission (refraction) surfaces and sampled through textureGrad.
+    // Field mapping:
+    //   textureId (set 1 binding 0) = 512x512 RGBA8 dynamic pattern texture (mips)
+    //   specular = view mode: 0 ray differentials ON (textureGrad),
+    //              1 OFF (LOD 0), 2 differential footprint / mip-LOD heat-map,
+    //              3 anisotropic filtered lookup (rdFilteredTexture)
+    //   roughness = unused (reserved)
+    MATERIAL_PBR_RAYDIFF_SCENE = 1u << 15,
+    // PBRT Chapter 10 texture coordinate generation demo (texture_mapping):
+    // four analytic studio scenes selected by pc.specular:
+    //   0 UVMapping          - rotated cube with explicit per-face 0..1 UVs
+    //   1 PlanarMapping      - sphere projected along -Z onto the XY plane
+    //   2 SphericalMapping   - sphere spherical (theta/phi) wrap with seam/poles
+    //   3 CylindricalMapping - cylinder cylindrical side wrap + planar caps
+    // Field mapping:
+    //   textureId = 512x512 RGBA8 test-pattern dynamic texture (mips, repeat)
+    //   specular  = mapping scene 0..3
+    MATERIAL_PBR_TEXMAPPING_SCENE = 1u << 16,
+    // PBRT Chapter 10.4 image texture demo (image_texture):
+    // 1024x1024 ornamental tile image with an 11-level mip chain.
+    // Field mapping:
+    //   textureId = 1024x1024 RGBA8 dynamic image texture (mips enabled)
+    //   specular  = view: 0 2x2 comparison grid, 1 Point, 2 Bilinear,
+    //               3 Trilinear, 4 EWA (maxAnisotropy 8), 5 Footprint Debug
+    //   roughness = wrap mode: 0 Repeat, 1 Clamp, 2 Black
+    //   metallic  = image texture scale (float)
+    //   emissive  = invert flag (> 0.5)
+    //   transmission = floor bump mapping flag (> 0.5 enables PBRT 10.5.4
+    //                  bump mapping from the height field stored in alpha)
+    MATERIAL_PBR_IMAGETEX_SCENE = 1u << 17,
+    // PBRT Chapter 10.5.4 bump-mapped complex multi-tier floor demo (bump_floor):
+    //   textureId  = colour atlas (2048x2048, 2x2 tileable panels) with an aux
+    //                data atlas attached via attachAuxTexture carrying
+    //                R = height, G = cavity, B = roughness, A = metallic
+    //   specular   = view: 0 Lit PBR, 1 Height field, 2 Shading normal debug
+    //   roughness  = bump mapping flag (> 0.5 enabled)
+    //   orbit camera is driven by mouse drag / wheel / Space auto-rotate
+    MATERIAL_PBR_BUMPFLOOR_SCENE = 1u << 18,
+    // PBRT Chapter 11.1 volume scattering processes demo (dragon_fog):
+    // the Stanford xyzrgb_dragon scan (249,882 triangles, converted from the
+    // user-supplied xyzrgb_dragon.obj) lit by a spotlight through fog.
+    // The dragon, stone plinth and gallery floor use MATERIAL_PBR |
+    // MATERIAL_PBR_DRAGONFOG_SCENE; an additive full-screen quad uses
+    // MATERIAL_TRANSPARENT | MATERIAL_ADDITIVE | MATERIAL_PBR_DRAGONFOG_FOG.
+    // The dragon's signed-distance volume is bound to scene-set binding 1
+    // (uCloudVolume) through FrameOutput::volumeAuxTextureId (cloud disabled).
+    // Field mapping for MATERIAL_PBR_DRAGONFOG_SCENE (mesh draws):
+    //   textureId    = optional dragon albedo/crease texture (0 = white;
+    //                  procedural patina is always applied)
+    //   specular     = mesh kind: 0 dragon, 1 gallery floor, 2 plinth
+    //   roughness    = dragon material preset: 0 gilded bronze, 1 porcelain,
+    //                  2 jade
+    //   metallic     = effective view: 0 final, 1 single scattering only,
+    //                  2 fog off
+    //   transmission = fog density scale (matches the fog pass)
+    // Field mapping for MATERIAL_PBR_DRAGONFOG_FOG (full-screen additive quad):
+    //   specular     = effective view: 0 final, 1 single scattering only,
+    //                  2 fog off
+    //   roughness    = fog density scale (e.g. 1.0)
+    //   emissive     = Henyey-Greenstein anisotropy g (-0.9 .. 0.9)
+    //   transmission = primary ray-march sample count (24 .. 96)
+    // The spotlight position is FrameOutput::lightPosition, its colour is
+    // lightColor, and its radiant intensity is carried in cloudMistStrength
+    // (scene.pbrFog.z) so the sky pass gets no extra sun glow.
+    MATERIAL_PBR_DRAGONFOG_SCENE = 1u << 19,
+    MATERIAL_PBR_DRAGONFOG_FOG = 1u << 20,
 };
 
 // Interleaved vertex, matching the scene pipeline in engine/src/Renderer.cpp.
@@ -305,8 +375,10 @@ struct FrameOutput {
     float ambientColor[3] = {0.012f, 0.017f, 0.03f};
     float padding0 = 0.0f;
     uint32_t skyTextureId = 0;
-    // Optional second 3D volume bound to scene-set binding 1 while clouds are
-    // enabled (rdr2_clouds.frag samples its Worley detail noise there).
+    // Optional second 3D volume bound to scene-set binding 1 (uCloudVolume).
+    // Binds whenever a valid texture id is supplied, even with clouds disabled
+    // (e.g. dragon_fog's signed-distance dragon volume); when zero, clouds use
+    // this or skyTextureId as before (rdr2_clouds Worley detail noise).
     uint32_t volumeAuxTextureId = 0;
     // Optional dynamic 2D weather map (RGBA8, repeat sampler) bound to scene-set
     // binding 4 and sampled by rdr2_clouds.frag. Create ids with

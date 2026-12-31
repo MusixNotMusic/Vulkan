@@ -14,3 +14,8 @@ water_pool|Water Pool BRDF/BTDF/BSSRDF PBR
 glass_cup|DSDF Glass Cup (Dirac Delta BRDF/BTDF)
 bvh_scene|BVH Ray-Traced Gallery (Lights / Multi-Object)
 pbr_sampling|PBR Sampling (Chapter 8)
+ray_differentials|Ray Differentials (PBRT Ch.10)
+texture_mapping|Texture Mapping (PBRT Ch.10)
+image_texture|Image Texture (PBRT Ch.10.4)
+bump_floor|Bump Floor (PBRT Ch.10.5.4)
+dragon_fog|Dragon Fog (PBRT Ch.11 Volumetric)

@@ -1388,14 +1388,15 @@ bool Renderer::drawFrame(const fw::FrameOutput& scene) {
     updateSceneUniforms(scene, frame);
     bindSceneLuts(frame, scene.cloud.atmosphereLutTextureId, scene.weatherTextureId);
 
-    // Bind a 3D volume to scene-set binding 1: the optional auxiliary cloud
-    // volume (rdr2_clouds.frag detail noise) when supplied, otherwise the WDAS
-    // cloud volume for PBR cloud-mist integration (empty volume when idle).
+    // Bind a 3D volume to scene-set binding 1: an app-supplied auxiliary volume
+    // (rdr2_clouds.frag detail noise, dragon_fog's dragon SDF, ...) whenever
+    // supplied; otherwise, with clouds active, the WDAS cloud volume for PBR
+    // cloud-mist integration (empty volume when idle).
     uint32_t sceneVolumeTexture = textureCache_.whiteVolumeTexture();
-    if (scene.cloud.enabled != 0) {
-        if (scene.volumeAuxTextureId != 0 && scene.volumeAuxTextureId != FW_INVALID_TEXTURE) {
-            sceneVolumeTexture = scene.volumeAuxTextureId;
-        } else if (scene.skyTextureId != 0 && scene.skyTextureId != FW_INVALID_TEXTURE) {
+    if (scene.volumeAuxTextureId != 0 && scene.volumeAuxTextureId != FW_INVALID_TEXTURE) {
+        sceneVolumeTexture = scene.volumeAuxTextureId;
+    } else if (scene.cloud.enabled != 0) {
+        if (scene.skyTextureId != 0 && scene.skyTextureId != FW_INVALID_TEXTURE) {
             sceneVolumeTexture = scene.skyTextureId;
         }
     }
